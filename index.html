@@ -53,6 +53,8 @@
   table.lk{border-collapse:collapse;width:100%;font-size:.9rem}
   table.lk td{border-bottom:1px solid var(--line);padding:5px 6px}
   .hidden{display:none}
+  .remain{margin-left:auto;font-size:.9rem;color:var(--sub);background:#eef2fd;border-radius:999px;padding:3px 12px}
+  .timer.warn{color:var(--bad)}
   .now{background:#dbe6ff;box-shadow:0 0 0 2px #dbe6ff}
   .lock{position:fixed;inset:0;background:rgba(246,247,251,.97);display:flex;align-items:center;justify-content:center;z-index:100;padding:16px}
   .lockbox{background:#fff;border:1px solid var(--line);border-radius:14px;padding:24px;width:100%;max-width:360px;text-align:center;box-shadow:0 8px 30px rgba(0,0,0,.08)}
@@ -103,7 +105,8 @@
     <div class="row">
       <button class="rec" id="startRec" disabled>● 録音スタート</button>
       <button id="stopRec" disabled>■ 終わって判定する</button>
-      <span class="timer" id="timer">0:00</span>
+      <span class="timer" id="timer">0:00 / 2:00</span>
+      <span class="remain" id="remain"></span>
     </div>
     <div class="status" id="status">まず原稿をセットしてください。</div>
     <div class="live" id="live"></div>
@@ -143,7 +146,7 @@
 
   // =====================================================================
   // ▼▼▼ 鍵作成ツール（make-key.html）で作った1行を、この下の行と入れ替える ▼▼▼
-      const ENCRYPTED = {"s":"tf7EfFrXaxEsSkXX7wJW8A==","i":"cIUyTxhDcVkfUT0Y","c":"7bsIJ05X4N+NAh78Vbxbj5PoWw0H8CeuXOMahT+oZz2cHPAmuHRKZMSCcQ0obS51LKvYrmjFg0IeumyICARU00SywlEua0LPCaVZB4FPVqGNzXgLnpCu+fr4/hFF1DGoyK1pG4VsxvJYGC2+T+lzdcX9GGm8ihAOquinFA==","n":310000};
+  const ENCRYPTED = null;
   // ▲▲▲ ここまで ▲▲▲
   // =====================================================================
 
@@ -260,7 +263,8 @@
     links = findLinks(tokens);
     renderScript();
     $("playModel").disabled = false;
-    $("startRec").disabled = false;
+    $("startRec").disabled = remaining() <= 0;
+    if(remaining() <= 0){ $("status").textContent = "きょうの録音回数（" + DAILY_LIMIT + "回）を使い切りました。また明日チャレンジしよう！お手本を聞いて練習することはできます。"; return; }
     $("status").textContent = "準備OK！ 「録音スタート」を押して、スピーチをしましょう。単語をタップすると、その単語の発音を聞けます。";
   };
 
@@ -323,20 +327,49 @@
   $("stopModel").onclick = stopModel;
 
   // ---------- 録音と評価 ----------
-  let recognizer = null, segments = [], mediaRec = null, mediaStream = null, chunks = [], timerId = null, t0 = 0, finished = false;
+  // ▼ 回数と時間の上限（数字を変えれば調整できます）
+  const MAX_SEC = 120;     // 1回の録音の最大秒数（2分で自動で止めて判定）
+  const DAILY_LIMIT = 4;   // 1台あたり、1日に録音できる回数
+  // ▲
 
+  let recognizer = null, segments = [], mediaRec = null, mediaStream = null, chunks = [], timerId = null, t0 = 0, finished = false;
+  let stopping = false, counted = false;
+
+  // 1日の回数（この端末のブラウザに記録。日付が変わるとリセット）
+  function today(){ const d = new Date(); return d.getFullYear()+"-"+(d.getMonth()+1)+"-"+d.getDate(); }
+  function getUsed(){ try{ const o = JSON.parse(localStorage.getItem("sc_use")||"{}"); return o.d===today()? (o.n||0) : 0; }catch(e){ return 0; } }
+  function setUsed(n){ try{ localStorage.setItem("sc_use", JSON.stringify({d:today(), n:Math.max(0,n)})); }catch(e){} }
+  function remaining(){ return Math.max(0, DAILY_LIMIT - getUsed()); }
+  function updateRemain(){ $("remain").textContent = "きょうの残り：" + remaining() + " / " + DAILY_LIMIT + " 回"; }
+  updateRemain();
+
+  const fmt = s => Math.floor(s/60)+":"+String(s%60).padStart(2,"0");
   function setTimer(on){
-    if(on){ t0 = Date.now(); timerId = setInterval(()=>{ const s=Math.floor((Date.now()-t0)/1000); $("timer").textContent = Math.floor(s/60)+":"+String(s%60).padStart(2,"0"); }, 250); }
-    else clearInterval(timerId);
+    clearInterval(timerId);
+    $("timer").classList.remove("warn");
+    if(on){
+      t0 = Date.now();
+      $("timer").textContent = "0:00 / " + fmt(MAX_SEC);
+      timerId = setInterval(()=>{
+        const s = Math.floor((Date.now()-t0)/1000);
+        $("timer").textContent = fmt(Math.min(s, MAX_SEC)) + " / " + fmt(MAX_SEC);
+        if(MAX_SEC - s <= 15){
+          $("timer").classList.add("warn");
+          if(s < MAX_SEC) $("status").textContent = "🔴 録音中…あと " + (MAX_SEC - s) + " 秒で自動的に止まります。";
+        }
+        if(s >= MAX_SEC) stopAndJudge(true);
+      }, 250);
+    }
   }
 
   $("startRec").onclick = async () => {
     const key = AZ_KEY, region = AZ_REGION;
     if(!key || !region){ alert("パスワードを入れてから使ってください。"); $("lock").style.display = ""; return; }
     stopModel();
+    if(remaining() <= 0){ alert("きょうの録音回数（" + DAILY_LIMIT + "回）を使い切りました。また明日チャレンジしよう！"); return; }
     if(typeof SpeechSDK === "undefined"){ alert("音声評価の部品が読み込めませんでした。インターネット接続を確認して、ページを再読みこみしてください。"); return; }
 
-    segments = []; chunks = []; finished = false;
+    segments = []; chunks = []; finished = false; stopping = false; counted = false;
     $("resultCard").classList.add("hidden");
     $("live").textContent = "";
 
@@ -386,12 +419,15 @@
         if(/401|403|auth/i.test(e.errorDetails)) msg = "Azureにつながりません。キーとリージョンが正しいか確認してください。（" + e.errorDetails + "）";
         if(/429|quota|throttl/i.test(e.errorDetails)) msg = "いま混み合っています（同時に使っている人が多い、または無料枠の上限）。少し待ってからもう一度ためしてください。";
         $("status").textContent = msg;
+        // つながらなかった・混み合っていた場合は、回数を戻す
+        if(counted && segments.length === 0){ setUsed(getUsed()-1); counted = false; updateRemain(); }
         cleanup();
       }
     };
 
     recognizer.startContinuousRecognitionAsync(() => {
-      $("status").textContent = "🔴 録音中…スピーチをどうぞ。終わったら「終わって判定する」を押してください。";
+      setUsed(getUsed()+1); counted = true; updateRemain();
+      $("status").textContent = "🔴 録音中…スピーチをどうぞ。終わったら「終わって判定する」を押してください。（最長" + Math.round(MAX_SEC/60) + "分で自動的に止まります）";
       $("startRec").disabled = true; $("stopRec").disabled = false; $("setScript").disabled = true;
       setTimer(true);
     }, err => { $("status").textContent = "開始できませんでした：" + err; cleanup(); });
@@ -399,20 +435,23 @@
 
   function cleanup(){
     setTimer(false);
-    $("startRec").disabled = false; $("stopRec").disabled = true; $("setScript").disabled = false;
+    $("startRec").disabled = tokens.length === 0 || remaining() <= 0; $("stopRec").disabled = true; $("setScript").disabled = false;
     if(mediaRec && mediaRec.state !== "inactive") mediaRec.stop();
     if(recognizer){ try{ recognizer.close(); }catch(e){} recognizer = null; }
   }
 
-  $("stopRec").onclick = () => {
-    if(!recognizer) return;
+  function stopAndJudge(auto){
+    if(!recognizer || stopping) return;
+    stopping = true;
+    setTimer(false);
     $("stopRec").disabled = true;
-    $("status").textContent = "⏳ 判定中…";
+    $("status").textContent = auto ? "⏰ " + Math.round(MAX_SEC/60) + "分たったので、自動で止めました。⏳ 判定中…" : "⏳ 判定中…";
     const r = recognizer;
     r.stopContinuousRecognitionAsync(() => {
       setTimeout(() => { cleanup(); analyze(); }, 600);
     }, err => { $("status").textContent = "止めるときにエラー：" + err; cleanup(); });
-  };
+  }
+  $("stopRec").onclick = () => stopAndJudge(false);
 
   // ---------- 解析 ----------
   function align(ref, rec){
