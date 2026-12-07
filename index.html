@@ -53,6 +53,25 @@
   table.lk{border-collapse:collapse;width:100%;font-size:.9rem}
   table.lk td{border-bottom:1px solid var(--line);padding:5px 6px}
   .hidden{display:none}
+  .pview{margin-top:6px}
+  .psent{background:#fafbfe;border:1px dashed var(--line);border-radius:8px;padding:8px 10px;margin-bottom:8px}
+  .pwords{display:flex;flex-wrap:wrap;align-items:flex-end;gap:6px 4px}
+  .pw{display:flex;flex-direction:column;align-items:stretch;min-width:34px;text-align:center}
+  .pideal{font-size:.8rem;color:var(--sub);height:16px;line-height:16px}
+  .pbarw{height:32px;display:flex;align-items:flex-end;justify-content:center}
+  .pbar{width:14px;border-radius:3px 3px 0 0;background:var(--good)}
+  .pw.okweak .pbar{background:#b8c9b8}
+  .pw.weakbad .pbar{background:#f08c00}
+  .pw.strongbad .pbar{background:#8b5cf6}
+  .pw.weakbad .ptext{color:#c06a00;font-weight:bold}
+  .pw.strongbad .ptext{color:#6d3fd6;font-weight:bold}
+  .pw.nodata .ptext{color:var(--gray)}
+  .pcurve{width:100%;height:34px;display:block;background:linear-gradient(#fff,#f3f6fd);border-top:1px solid #eef0f6;border-bottom:1px solid #eef0f6}
+  .pcurve polyline{fill:none;stroke:var(--accent);stroke-width:2.2;vector-effect:non-scaling-stroke;stroke-linejoin:round;stroke-linecap:round}
+  .ptext{font-size:1rem;padding:0 3px;white-space:nowrap}
+  .pend{font-size:.75rem;color:var(--sub);border-left:1px solid var(--line);padding-left:6px;margin-left:4px;line-height:1.35}
+  .pend b{font-size:1rem}
+  .pend.ok b{color:var(--good)} .pend.ng b:last-child{color:var(--bad)}
   .remain{margin-left:auto;font-size:.9rem;color:var(--sub);background:#eef2fd;border-radius:999px;padding:3px 12px}
   .timer.warn{color:var(--bad)}
   .now{background:#dbe6ff;box-shadow:0 0 0 2px #dbe6ff}
@@ -129,6 +148,17 @@
     <div id="resultView" class="script-view"></div>
     <div id="detail" class="detail"></div>
 
+    <h3 style="font-size:1rem;margin:16px 0 4px">抑揚・強勢マップ（理想と実際）</h3>
+    <div class="legend">
+      <span><b>理想</b>　● 強く言う語　・ 弱く言う語</span>
+      <span><b>実際</b>　棒の高さ＝強く言えた度合い</span>
+      <span><i style="background:var(--good)"></i>理想どおり</span>
+      <span><i style="background:#f08c00"></i>もっと強く</span>
+      <span><i style="background:#8b5cf6"></i>もっと弱く</span>
+      <span><i style="background:var(--accent);height:3px"></i>声の高さ</span>
+    </div>
+    <div id="prosodyView" class="pview"></div>
+
     <h3 style="font-size:1rem;margin:16px 0 4px">つながり（リンキング）のチェック</h3>
     <div id="linkResult"></div>
 
@@ -146,7 +176,7 @@
 
   // =====================================================================
   // ▼▼▼ 鍵作成ツール（make-key.html）で作った1行を、この下の行と入れ替える ▼▼▼
-  const ENCRYPTED = {"s":"tf7EfFrXaxEsSkXX7wJW8A==","i":"cIUyTxhDcVkfUT0Y","c":"7bsIJ05X4N+NAh78Vbxbj5PoWw0H8CeuXOMahT+oZz2cHPAmuHRKZMSCcQ0obS51LKvYrmjFg0IeumyICARU00SywlEua0LPCaVZB4FPVqGNzXgLnpCu+fr4/hFF1DGoyK1pG4VsxvJYGC2+T+lzdcX9GGm8ihAOquinFA==","n":310000};
+  const ENCRYPTED = null;
   // ▲▲▲ ここまで ▲▲▲
   // =====================================================================
 
@@ -264,7 +294,7 @@
     renderScript();
     $("playModel").disabled = false;
     $("startRec").disabled = remaining() <= 0;
-    if(remaining() <= 0){ $("status").textContent = "きょうの録音回数（" + DAILY_LIMIT + "回）を使い切りました。また明日チャレンジしよう！お手本を聞いて練習することはできます。"; return; }
+    if(remaining() <= 0){ $("status").textContent = "録音できる回数（" + DAILY_LIMIT + "回）を使い切りました。お手本を聞いて練習することはできます。"; return; }
     $("status").textContent = "準備OK！ 「録音スタート」を押して、スピーチをしましょう。単語をタップすると、その単語の発音を聞けます。";
   };
 
@@ -329,18 +359,18 @@
   // ---------- 録音と評価 ----------
   // ▼ 回数と時間の上限（数字を変えれば調整できます）
   const MAX_SEC = 120;     // 1回の録音の最大秒数（2分で自動で止めて判定）
-  const DAILY_LIMIT = 4;   // 1台あたり、1日に録音できる回数
+  const DAILY_LIMIT = 4;   // 1台あたり、録音できる回数（合計）
+  const LIMIT_ID = "speech2"; // 回数リセット用の名前。次にリセットしたいときは "speech3" などに変えると、全員の回数が 0 に戻る
   // ▲
 
   let recognizer = null, segments = [], mediaRec = null, mediaStream = null, chunks = [], timerId = null, t0 = 0, finished = false;
   let stopping = false, counted = false;
 
-  // 1日の回数（この端末のブラウザに記録。日付が変わるとリセット）
-  function today(){ const d = new Date(); return d.getFullYear()+"-"+(d.getMonth()+1)+"-"+d.getDate(); }
-  function getUsed(){ try{ const o = JSON.parse(localStorage.getItem("sc_use")||"{}"); return o.d===today()? (o.n||0) : 0; }catch(e){ return 0; } }
-  function setUsed(n){ try{ localStorage.setItem("sc_use", JSON.stringify({d:today(), n:Math.max(0,n)})); }catch(e){} }
+  // 使った回数（この端末のブラウザに記録。LIMIT_ID を変えるとリセット）
+  function getUsed(){ try{ const o = JSON.parse(localStorage.getItem("sc_use")||"{}"); return o.id===LIMIT_ID? (o.n||0) : 0; }catch(e){ return 0; } }
+  function setUsed(n){ try{ localStorage.setItem("sc_use", JSON.stringify({id:LIMIT_ID, n:Math.max(0,n)})); }catch(e){} }
   function remaining(){ return Math.max(0, DAILY_LIMIT - getUsed()); }
-  function updateRemain(){ $("remain").textContent = "きょうの残り：" + remaining() + " / " + DAILY_LIMIT + " 回"; }
+  function updateRemain(){ $("remain").textContent = "残り：" + remaining() + " / " + DAILY_LIMIT + " 回"; }
   updateRemain();
 
   const fmt = s => Math.floor(s/60)+":"+String(s%60).padStart(2,"0");
@@ -366,7 +396,7 @@
     const key = AZ_KEY, region = AZ_REGION;
     if(!key || !region){ alert("パスワードを入れてから使ってください。"); $("lock").style.display = ""; return; }
     stopModel();
-    if(remaining() <= 0){ alert("きょうの録音回数（" + DAILY_LIMIT + "回）を使い切りました。また明日チャレンジしよう！"); return; }
+    if(remaining() <= 0){ alert("録音できる回数（" + DAILY_LIMIT + "回）を使い切りました。お手本を聞いて練習しよう！"); return; }
     if(typeof SpeechSDK === "undefined"){ alert("音声評価の部品が読み込めませんでした。インターネット接続を確認して、ページを再読みこみしてください。"); return; }
 
     segments = []; chunks = []; finished = false; stopping = false; counted = false;
@@ -377,9 +407,12 @@
     try{
       mediaStream = await navigator.mediaDevices.getUserMedia({audio:true});
       mediaRec = new MediaRecorder(mediaStream);
+      audioReady = new Promise(r => audioResolve = r);
+      mediaRec.onstart = () => { tMR = performance.now(); };
       mediaRec.ondataavailable = e => { if(e.data.size) chunks.push(e.data); };
       mediaRec.onstop = () => {
         const blob = new Blob(chunks, {type: mediaRec.mimeType || "audio/webm"});
+        if(audioResolve) audioResolve(blob);
         const a = $("playback"); a.src = URL.createObjectURL(blob); a.classList.remove("hidden");
         mediaStream.getTracks().forEach(t=>t.stop());
       };
@@ -425,6 +458,7 @@
       }
     };
 
+    tAZ = performance.now();
     recognizer.startContinuousRecognitionAsync(() => {
       setUsed(getUsed()+1); counted = true; updateRemain();
       $("status").textContent = "🔴 録音中…スピーチをどうぞ。終わったら「終わって判定する」を押してください。（最長" + Math.round(MAX_SEC/60) + "分で自動的に止まります）";
@@ -583,6 +617,235 @@
     $("resultCard").classList.remove("hidden");
     $("status").textContent = "✅ 判定できました！ 下の結果を見てみましょう。録音を聞き直すこともできます。";
     $("resultCard").scrollIntoView({behavior:"smooth"});
+
+    // 抑揚・強勢マップ（録音データを分析して、あとから表示）
+    renderProsody(map, recWords).then(is => {
+      const more = prosodyAdvice(is);
+      if(more.length) $("advice").insertAdjacentHTML("beforeend", more.map(a=>`<li><b>${a.icon} ${a.title}</b>${a.text}</li>`).join(""));
+    }).catch(()=>{ $("prosodyView").innerHTML = '<p class="muted">抑揚・強勢の分析中にエラーが起きました。</p>'; });
+  }
+
+  // =====================================================================
+  // ---------- 抑揚・強勢マップ（理想と実際） ----------
+  // =====================================================================
+  const FUNC_WORDS = new Set(("a an the and but or so nor if than that of to in on at for from with by as into about up out " +
+    "is am are was were be been being do does did have has had will would can could shall should may might must " +
+    "i you he she it we they me him her us them my your his its our their mine yours " +
+    "i'm you're he's she's it's we're they're i've you've we've they've i'll you'll he'll she'll it'll we'll they'll i'd you'd he'd she'd we'd they'd " +
+    "let's there's that's what's").split(/\s+/));
+  const FREE_WORDS = new Set("this these those here there".split(" "));
+  const AUX_END = new Set("am is are was were do does did can will have has would could should".split(" "));
+  const WH = new Set("what where when who whom why how which whose".split(" "));
+
+  function idealStress(tk, posInSent, sentLen){
+    const w = tk.norm;
+    if(!w) return "free";
+    if(/n't$/.test(w) || w==="not" || w==="no") return "strong";
+    if(FREE_WORDS.has(w)) return "free";
+    if(FUNC_WORDS.has(w)){
+      if(posInSent === sentLen-1 && AUX_END.has(w)) return "strong"; // Yes, I do. など文末の助動詞
+      return "weak";
+    }
+    return "strong";
+  }
+  function idealEnd(idx){
+    const last = tokens[idx[idx.length-1]].display;
+    if(/\?["'”’)\]]*$/.test(last)){
+      const first = tokens[idx[0]].norm;
+      return WH.has(first) ? "↘" : "↗";
+    }
+    return "↘";
+  }
+
+  // 録音の準備（startRec から使う）
+  let audioReady = null, audioResolve = null, tMR = 0, tAZ = 0;
+
+  // 声の大きさ（dB）と高さ（Hz）を10msごとに測る
+  async function analyzeFrames(x, sr){
+    const hop = 160, W = 512, minLag = Math.floor(sr/600), maxLag = Math.ceil(sr/70);
+    const n = Math.max(0, Math.floor((x.length - W - maxLag) / hop));
+    const rms = new Float32Array(n), f0 = new Float32Array(n), d = new Float32Array(maxLag+1);
+    for(let i=0;i<n;i++){
+      const s = i*hop; let e = 0;
+      for(let j=0;j<W;j++){ const v = x[s+j]; e += v*v; }
+      rms[i] = 20*Math.log10(Math.sqrt(e/W) + 1e-9);
+    }
+    const sorted = Array.from(rms).sort((a,b)=>a-b);
+    const noise = sorted[Math.floor(n*0.1)] ?? -90;
+    const loudTop = sorted[Math.floor(n*0.95)] ?? 0;
+    const thr = Math.min(noise + 12, loudTop - 20);
+    for(let i=0;i<n;i++){
+      if(i % 150 === 0) await new Promise(r=>setTimeout(r,0));
+      if(rms[i] < thr) continue;
+      const s = i*hop; let cum = 0, tau = -1;
+      d[0] = 1;
+      for(let t=1;t<=maxLag;t++){
+        let sum = 0;
+        for(let j=0;j<W;j++){ const df = x[s+j] - x[s+j+t]; sum += df*df; }
+        cum += sum; d[t] = cum ? sum*t/cum : 1;
+      }
+      for(let t=minLag;t<=maxLag;t++){
+        if(d[t] < 0.15){ while(t+1<=maxLag && d[t+1] < d[t]) t++; tau = t; break; }
+      }
+      if(tau > 0) f0[i] = sr/tau;
+    }
+    // 外れ値（オクターブの読み違い）をならす
+    const f = new Float32Array(n);
+    for(let i=0;i<n;i++){
+      if(!f0[i]) continue;
+      const win = []; for(let k=i-2;k<=i+2;k++) if(k>=0 && k<n && f0[k]) win.push(f0[k]);
+      win.sort((a,b)=>a-b); f[i] = win[Math.floor(win.length/2)];
+    }
+    return {rms, f0:f, noise, n};
+  }
+
+  const pct = (arr, p) => { if(!arr.length) return null; const a = arr.slice().sort((x,y)=>x-y); return a[Math.min(a.length-1, Math.floor(p*(a.length-1)))]; };
+  const zs = arr => { const v = arr.filter(x=>x!==null); const m = v.reduce((a,b)=>a+b,0)/(v.length||1); const sd = Math.sqrt(v.reduce((a,b)=>a+(b-m)*(b-m),0)/(v.length||1)) || 1; return arr.map(x=> x===null ? 0 : (x-m)/sd); };
+  const sylCount = (w, norm) => (w.Syllables && w.Syllables.length) || Math.max(1, (norm.match(/[aeiouy]+/g)||[]).length);
+
+  async function renderProsody(map, recWords){
+    const box = $("prosodyView");
+    box.innerHTML = '<p class="muted">⏳ 声の高さと強さを分析中…（数秒かかります）</p>';
+    let blob;
+    try{ blob = await Promise.race([audioReady, new Promise((_,rej)=>setTimeout(rej, 6000))]); }
+    catch(e){ box.innerHTML = '<p class="muted">録音データが用意できませんでした。もう一度録音してみてください。</p>'; return []; }
+
+    const SR = 16000;
+    let x;
+    try{
+      const ab = await blob.arrayBuffer();
+      const AC = window.AudioContext || window.webkitAudioContext;
+      const ac = new AC(); const buf = await ac.decodeAudioData(ab); try{ ac.close(); }catch(e){}
+      const off = new OfflineAudioContext(1, Math.max(1, Math.ceil(buf.duration*SR)), SR);
+      const src = off.createBufferSource(); src.buffer = buf; src.connect(off.destination); src.start();
+      x = (await off.startRendering()).getChannelData(0);
+    }catch(e){
+      box.innerHTML = '<p class="muted">この端末では声の高さを分析できませんでした。</p>'; return [];
+    }
+    const F = await analyzeFrames(x, SR);
+    const HOP = 0.01;
+
+    // 録音とAzureの時間のずれを合わせる
+    const hi = pct(Array.from(F.rms), 0.95) ?? 0;
+    const en = Array.from(F.rms, v => Math.max(0, Math.min(1, (v - F.noise)/((hi - F.noise)||1))));
+    const pre = new Float64Array(en.length+1); en.forEach((v,i)=>pre[i+1]=pre[i]+v);
+    const spans = recWords.map(w => [w.Offset/TICK, (w.Offset+w.Duration)/TICK]);
+    const inside = sh => { let s=0, c=0; spans.forEach(([a,b])=>{ const k0=Math.max(0,Math.round((a+sh)/HOP)), k1=Math.min(en.length,Math.round((b+sh)/HOP)); if(k1>k0){ s+=pre[k1]-pre[k0]; c+=k1-k0; } }); return c? s/c : 0; };
+    const init = Math.max(0, (tAZ - tMR)/1000);
+    let shift = init, best = -1;
+    for(let sh = init-0.5; sh <= init+1.0; sh += 0.02){ const v = inside(sh); if(v > best){ best = v; shift = sh; } }
+    const K = t => Math.round((t + shift)/HOP);
+
+    // 話し手の声の高さの基準（中央値）→ 半音で表す
+    const voiced = []; for(let i=0;i<F.n;i++) if(F.f0[i]) voiced.push(F.f0[i]);
+    const med = pct(voiced, 0.5) || 200;
+    const st = i => F.f0[i] ? 12*Math.log2(F.f0[i]/med) : null;
+
+    // 単語ごとの「強さ」
+    const info = tokens.map(()=>null);
+    tokens.forEach((t,i)=>{
+      const j = map[i]; if(j<0) return;
+      const w = recWords[j];
+      const a = w.Offset/TICK, b = (w.Offset+w.Duration)/TICK;
+      const k0 = Math.max(0, K(a)), k1 = Math.min(F.n, K(b));
+      const loud = [], pitch = [];
+      for(let k=k0;k<k1;k++){ loud.push(F.rms[k]); const s = st(k); if(s!==null && Math.abs(s) < 14) pitch.push(s); }
+      info[i] = { k0, k1, loud: pct(loud, 0.9), peak: pitch.length>=3 ? pct(pitch, 0.9) : null,
+                  meanP: pitch.length>=3 ? pct(pitch, 0.5) : null,
+                  dps: (b-a)/sylCount(w, t.norm), dur: b-a };
+    });
+    const idxs = info.map((v,i)=>v?i:-1).filter(i=>i>=0);
+    const zL = zs(idxs.map(i=>info[i].loud)), zP = zs(idxs.map(i=>info[i].peak)), zD = zs(idxs.map(i=>info[i].dps));
+    idxs.forEach((i,n)=>{ info[i].S = 0.45*zL[n] + 0.35*zP[n] + 0.2*zD[n]; });
+
+    // 声の高さの幅
+    const allSt = voiced.map(f=>12*Math.log2(f/med)).filter(s=>Math.abs(s)<14);
+    const range = (pct(allSt,0.9) ?? 0) - (pct(allSt,0.1) ?? 0);
+
+    // 文ごとに描く
+    const sents = sentences();
+    const issues = { needStrong:[], needWeak:[], endMiss:[], strongOk:0, strongAll:0, range };
+    let html = "";
+    sents.forEach(idx=>{
+      const ws = idx.filter(i=>info[i]);
+      const mS = ws.length ? ws.reduce((a,i)=>a+info[i].S,0)/ws.length : 0;
+      // この文の高さの目盛り
+      let lo = Infinity, hiS = -Infinity;
+      ws.forEach(i=>{ for(let k=info[i].k0;k<info[i].k1;k++){ const s = st(k); if(s!==null && Math.abs(s)<14){ lo=Math.min(lo,s); hiS=Math.max(hiS,s); } } });
+      if(!isFinite(lo)){ lo=-3; hiS=3; }
+      if(hiS-lo < 4){ const c=(hiS+lo)/2; lo=c-2; hiS=c+2; }
+      lo-=0.5; hiS+=0.5;
+
+      html += '<div class="psent"><div class="pwords">';
+      idx.forEach((i,pos)=>{
+        const t = tokens[i], ideal = idealStress(t, pos, idx.length), f = info[i];
+        let cls = "nodata", bar = 0, tip = "聞き取れなかった単語";
+        if(f){
+          const r = f.S - mS;
+          bar = Math.round(Math.max(4, Math.min(30, 17 + r*9)));
+          cls = "ok";
+          if(ideal==="strong"){ issues.strongAll++; if(r <= -0.35){ cls="weakbad"; issues.needStrong.push(t.norm); } else issues.strongOk++; }
+          if(ideal==="weak" && r >= 0.35){ cls="strongbad"; issues.needWeak.push(t.norm); }
+          if(ideal!=="strong" && cls==="ok") cls = "okweak";
+          tip = `強さ ${r>=0?"+":""}${r.toFixed(1)}（大きさ・高さ・長さから計算）`;
+        }
+        // 声の高さの線
+        let poly = "";
+        if(f){
+          const span = Math.max(1, f.k1 - f.k0); let pts = [];
+          const flush = () => { if(pts.length>1) poly += `<polyline points="${pts.join(" ")}"/>`; pts = []; };
+          for(let k=f.k0;k<f.k1;k++){
+            const s = st(k);
+            if(s===null || Math.abs(s)>=14){ flush(); continue; }
+            pts.push(((k-f.k0)/span*100).toFixed(1)+","+(40 - (s-lo)/(hiS-lo)*38 - 1).toFixed(1));
+          }
+          flush();
+        }
+        const mark = ideal==="strong" ? "●" : ideal==="weak" ? "・" : "";
+        html += `<div class="pw ${cls}" title="${tip}">
+          <div class="pideal">${mark}</div>
+          <div class="pbarw">${f?`<div class="pbar" style="height:${bar}px"></div>`:""}</div>
+          <svg class="pcurve" viewBox="0 0 100 40" preserveAspectRatio="none">${poly}</svg>
+          <div class="ptext">${t.display}</div></div>`;
+      });
+      // 文末の上げ下げ
+      const ie = idealEnd(idx);
+      let ae = "？";
+      const lastI = [...idx].reverse().find(i=>info[i]);
+      if(lastI !== undefined){
+        const endK = info[lastI].k1;
+        const tail = [], before = [];
+        for(let k=Math.max(0,endK-25);k<endK;k++){ const s=st(k); if(s!==null && Math.abs(s)<14) tail.push(s); }
+        for(let k=Math.max(0,endK-80);k<endK-25;k++){ const s=st(k); if(s!==null && Math.abs(s)<14) before.push(s); }
+        if(tail.length>=3 && before.length>=3){
+          const diff = pct(tail,0.5) - pct(before,0.5);
+          ae = diff > 1.5 ? "↗" : diff < -1.5 ? "↘" : "→";
+        }
+      }
+      const endOk = ae==="？" ? "" : (ae===ie ? "ok" : "ng");
+      if(endOk==="ng") issues.endMiss.push({s: idx.map(i=>tokens[i].display).join(" "), ie, ae});
+      html += `<div class="pend ${endOk}"><div>文末</div><div>理想 <b>${ie}</b></div><div>実際 <b>${ae}</b></div></div>`;
+      html += '</div></div>';
+    });
+    box.innerHTML = html +
+      `<p class="muted" style="margin-top:8px">声の高さの幅：<b>${range.toFixed(1)}</b> 半音　<span>（4半音より小さいと一本調子に聞こえやすい）</span></p>`;
+    return issues;
+  }
+
+  function prosodyAdvice(is){
+    const out = [];
+    if(!is || !is.strongAll) return out;
+    const u = a => [...new Set(a)].slice(0,6).join(", ");
+    if(is.needStrong.length) out.push({icon:"💪", title:"もっと強く言いたい単語", text:`${u(is.needStrong)}。大事な単語は、<b>少し大きく・高く・長く</b>言ってみよう（マップのオレンジ）。`});
+    if(is.needWeak.length) out.push({icon:"🪶", title:"弱く、さらっと言いたい単語", text:`${u(is.needWeak)}。a / the / to / is などは、<b>小さく短く</b>言うと英語らしいリズムになります（マップのむらさき）。`});
+    if(is.endMiss.length){
+      const e = is.endMiss[0];
+      out.push({icon:"📈", title:"文の終わりの上げ下げ", text:`「${e.s}」は文末を <b>${e.ie}</b> にするのが自然ですが、<b>${e.ae}</b> になっていました${is.endMiss.length>1?`（ほか${is.endMiss.length-1}文）`:""}。ふつうの文やWhで始まる疑問文は下げ（↘）、Yes/Noで答える疑問文は上げ（↗）よう。`});
+    }
+    if(is.range < 4) out.push({icon:"🎢", title:"声の高さの幅をもっと広く", text:`声の高さの幅が ${is.range.toFixed(1)} 半音でした。大事な単語で声を<b>ぐっと高く</b>してみると、気持ちが伝わる話し方になります。`});
+    const rate = is.strongOk/is.strongAll;
+    if(rate >= 0.8 && !is.endMiss.length) out.push({icon:"🎵", title:"強弱のリズムがよくできています！", text:`強く言うべき単語の ${Math.round(rate*100)}% をしっかり強く言えていました。`});
+    return out;
   }
 
   // ---------- 音ごとのコツ ----------
