@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Speech Coach（スピーチ音声トレーナー）</title>
+<script src="https://cdn.jsdelivr.net/npm/microsoft-cognitiveservices-speech-sdk@1/distrib/browser/microsoft.cognitiveservices.speech.sdk.bundle-min.js"></script>
+<style>
+  :root{
+    --bg:#f6f7fb; --card:#fff; --ink:#1f2433; --sub:#6b7285; --line:#e3e6ee;
+    --accent:#2f6fed; --good:#1e9e5a; --mid:#d49b00; --bad:#d64545; --gray:#a0a6b5;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:"Hiragino Sans","Noto Sans JP","Yu Gothic",system-ui,sans-serif;background:var(--bg);color:var(--ink);line-height:1.6}
+  header{background:var(--accent);color:#fff;padding:16px 20px}
+  header h1{margin:0;font-size:1.3rem}
+  header p{margin:2px 0 0;font-size:.85rem;opacity:.9}
+  main{max-width:900px;margin:0 auto;padding:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin-bottom:16px}
+  .card h2{margin:0 0 10px;font-size:1.05rem}
+  .step{display:inline-block;background:var(--accent);color:#fff;border-radius:50%;width:24px;height:24px;text-align:center;line-height:24px;font-size:.85rem;margin-right:6px}
+  textarea{width:100%;min-height:140px;font-size:1rem;padding:10px;border:1px solid var(--line);border-radius:8px;font-family:inherit}
+  input[type=text],input[type=password],select{padding:8px;border:1px solid var(--line);border-radius:6px;font-size:.95rem}
+  button{font-family:inherit;font-size:.95rem;border:none;border-radius:8px;padding:9px 16px;cursor:pointer;background:var(--accent);color:#fff;margin:4px 6px 4px 0}
+  button.secondary{background:#eef2fd;color:var(--accent)}
+  button.rec{background:var(--bad)}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  .row{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+  .muted{color:var(--sub);font-size:.85rem}
+  details summary{cursor:pointer;font-weight:bold}
+  .script-view{font-size:1.15rem;line-height:2.3;margin-top:10px;padding:10px;background:#fafbfe;border-radius:8px;border:1px dashed var(--line)}
+  .w{padding:1px 2px;border-radius:4px;cursor:pointer;white-space:nowrap}
+  .link{color:var(--accent);font-weight:bold;margin:0 -2px}
+  .link.ok{color:var(--good)} .link.ng{color:var(--bad)}
+  .good{background:#dff5e8} .mid{background:#fff2c7} .bad{background:#fde0e0}
+  .omit{color:var(--gray);text-decoration:line-through}
+  .brk{border-left:3px solid var(--bad);padding-left:3px}
+  .scores{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
+  .score{background:#fafbfe;border:1px solid var(--line);border-radius:10px;padding:10px;text-align:center}
+  .score .v{font-size:1.8rem;font-weight:bold}
+  .score .l{font-size:.8rem;color:var(--sub)}
+  .legend span{display:inline-block;margin-right:10px;font-size:.8rem}
+  .legend i{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:middle;margin-right:3px}
+  .advice{list-style:none;padding:0;margin:0}
+  .advice li{padding:10px 12px;border-left:4px solid var(--accent);background:#f7f9ff;margin-bottom:8px;border-radius:0 8px 8px 0}
+  .advice li b{display:block;margin-bottom:2px}
+  .detail{margin-top:10px;padding:12px;border-radius:8px;background:#fffbea;border:1px solid #f3e3a5;display:none}
+  .ph{display:inline-block;padding:2px 7px;margin:2px;border-radius:5px;font-family:"Lucida Sans Unicode","Arial Unicode MS",sans-serif}
+  .status{font-size:.9rem;margin-top:6px}
+  .live{font-size:.95rem;color:var(--sub);min-height:1.5em;margin-top:6px}
+  .timer{font-variant-numeric:tabular-nums;font-weight:bold;font-size:1.1rem;margin-left:6px}
+  .warn{background:#fff4f4;border:1px solid #f5caca;padding:8px 10px;border-radius:8px;font-size:.85rem}
+  table.lk{border-collapse:collapse;width:100%;font-size:.9rem}
+  table.lk td{border-bottom:1px solid var(--line);padding:5px 6px}
+  .hidden{display:none}
+  .now{background:#dbe6ff;box-shadow:0 0 0 2px #dbe6ff}
+  .lock{position:fixed;inset:0;background:rgba(246,247,251,.97);display:flex;align-items:center;justify-content:center;z-index:100;padding:16px}
+  .lockbox{background:#fff;border:1px solid var(--line);border-radius:14px;padding:24px;width:100%;max-width:360px;text-align:center;box-shadow:0 8px 30px rgba(0,0,0,.08)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Speech Coach</h1>
+  <p>英語スピーチの「発音・抑揚・強勢・つながり（リンキング）」をチェックしよう</p>
+</header>
+<main>
+
+  <!-- ロック画面 -->
+  <div id="lock" class="lock">
+    <div class="lockbox">
+      <div style="font-size:2.2rem">🔒</div>
+      <h2 style="margin:6px 0 4px;font-size:1.1rem">パスワードを入れてください</h2>
+      <p class="muted" style="margin:0 0 12px">先生から聞いたパスワードを入れてね</p>
+      <input type="password" id="pw" placeholder="パスワード" autocomplete="current-password" style="width:100%;font-size:1.05rem">
+      <label class="muted" style="display:block;margin:8px 0"><input type="checkbox" id="pwRemember"> この端末でパスワードを覚えておく</label>
+      <button id="unlock" style="width:100%">はじめる</button>
+      <div id="pwMsg" style="color:var(--bad);font-size:.9rem;min-height:1.4em;margin-top:6px"></div>
+    </div>
+  </div>
+
+  <!-- ① 原稿 -->
+  <div class="card">
+    <h2><span class="step">1</span>原稿を貼りつける</h2>
+    <textarea id="script" placeholder="ここに英語の原稿を貼りつけてください。&#10;例）Hello, everyone. I'm going to talk about my favorite food. I like curry and rice. My mother makes it every Sunday."></textarea>
+    <div class="row">
+      <button id="setScript">原稿をセット</button>
+      <button class="secondary" id="playModel" disabled>🔊 お手本を聞く</button>
+      <label class="muted">速さ
+        <select id="rate"><option value="0.7">ゆっくり</option><option value="0.85" selected>ふつう</option><option value="1">はやい</option></select>
+      </label>
+      <label class="muted">文と文の間
+        <select id="gap"><option value="500">短め</option><option value="1000" selected>ふつう</option><option value="1600">長め</option></select>
+      </label>
+      <button class="secondary" id="stopModel">■ 止める</button>
+    </div>
+    <div id="scriptView" class="script-view hidden"></div>
+    <p id="linkNote" class="muted hidden"><span class="link">‿</span> の印は、前の単語と次の単語を<b>つなげて読む</b>ところです（リンキング）。</p>
+  </div>
+
+  <!-- ② 録音 -->
+  <div class="card">
+    <h2><span class="step">2</span>スピーチを録音する</h2>
+    <div class="row">
+      <button class="rec" id="startRec" disabled>● 録音スタート</button>
+      <button id="stopRec" disabled>■ 終わって判定する</button>
+      <span class="timer" id="timer">0:00</span>
+    </div>
+    <div class="status" id="status">まず原稿をセットしてください。</div>
+    <div class="live" id="live"></div>
+    <audio id="playback" controls class="hidden" style="width:100%;margin-top:8px"></audio>
+  </div>
+
+  <!-- ③ 結果 -->
+  <div class="card hidden" id="resultCard">
+    <h2><span class="step">3</span>結果</h2>
+    <div class="scores" id="scores"></div>
+
+    <h3 style="font-size:1rem;margin:16px 0 4px">単語ごとのチェック <span class="muted">（単語をタップすると、くわしく見られます）</span></h3>
+    <div class="legend">
+      <span><i style="background:#dff5e8"></i>よい</span>
+      <span><i style="background:#fff2c7"></i>もう少し</span>
+      <span><i style="background:#fde0e0"></i>要練習</span>
+      <span><i style="background:#fff;border:1px solid #aaa"></i><s>読めていない</s></span>
+      <span><i style="background:#fff;border-left:3px solid var(--bad)"></i>前で止まった</span>
+    </div>
+    <div id="resultView" class="script-view"></div>
+    <div id="detail" class="detail"></div>
+
+    <h3 style="font-size:1rem;margin:16px 0 4px">つながり（リンキング）のチェック</h3>
+    <div id="linkResult"></div>
+
+    <h3 style="font-size:1rem;margin:16px 0 6px">アドバイス</h3>
+    <ul class="advice" id="advice"></ul>
+  </div>
+
+</main>
+
+<script>
+(function(){
+  "use strict";
+  const $ = id => document.getElementById(id);
+  const TICK = 10000000; // 100ns単位 → 秒
+
+  // =====================================================================
+  // ▼▼▼ 鍵作成ツール（make-key.html）で作った1行を、この下の行と入れ替える ▼▼▼
+  const ENCRYPTED = null;
+  // ▲▲▲ ここまで ▲▲▲
+  // =====================================================================
+
+  // ---------- パスワードとキーの復号 ----------
+  function load(k, d){ try{ const v = localStorage.getItem(k); return v===null? d : v; }catch(e){ return d; } }
+  function save(k, v){ try{ localStorage.setItem(k, v); }catch(e){} }
+  function del(k){ try{ localStorage.removeItem(k); }catch(e){} }
+  let AZ_KEY = "", AZ_REGION = "";
+
+  const b64d = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  async function decryptKey(password){
+    const enc = new TextEncoder();
+    const base = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveKey"]);
+    const aes = await crypto.subtle.deriveKey(
+      {name:"PBKDF2", salt:b64d(ENCRYPTED.s), iterations:ENCRYPTED.n, hash:"SHA-256"},
+      base, {name:"AES-GCM", length:256}, false, ["decrypt"]);
+    const plain = await crypto.subtle.decrypt({name:"AES-GCM", iv:b64d(ENCRYPTED.i)}, aes, b64d(ENCRYPTED.c));
+    return JSON.parse(new TextDecoder().decode(plain));
+  }
+  async function tryUnlock(pw, silent){
+    if(!ENCRYPTED){ $("pwMsg").textContent = "キーがまだ設定されていません（先生へ：make-key.html で作った1行を index.html に貼ってください）。"; return false; }
+    if(!window.crypto || !crypto.subtle){ $("pwMsg").textContent = "このブラウザでは使えません。Chromeの最新版で開いてください。"; return false; }
+    try{
+      const o = await decryptKey(pw);
+      AZ_KEY = o.k; AZ_REGION = o.r;
+      $("lock").style.display = "none";
+      return true;
+    }catch(e){
+      if(!silent){ $("pwMsg").textContent = "パスワードがちがいます。"; $("pw").select(); }
+      return false;
+    }
+  }
+  $("unlock").onclick = async () => {
+    const pw = $("pw").value;
+    if(!pw) return;
+    $("unlock").disabled = true; $("pwMsg").textContent = "";
+    const ok = await tryUnlock(pw, false);
+    if(ok){ if($("pwRemember").checked) save("sc_pw", pw); else del("sc_pw"); }
+    $("unlock").disabled = false;
+  };
+  $("pw").addEventListener("keydown", e => { if(e.key === "Enter") $("unlock").click(); });
+  (async () => {
+    const saved = load("sc_pw", "");
+    if(saved){ $("pwRemember").checked = true; const ok = await tryUnlock(saved, true); if(!ok) del("sc_pw"); }
+    if($("lock").style.display !== "none") $("pw").focus();
+  })();
+
+  // ---------- 原稿の処理 ----------
+  let tokens = []; // {display, norm, punctAfter}
+  let links = [];  // {i, type}
+
+  function normWord(s){
+    return s.toLowerCase().replace(/[’‘]/g,"'").replace(/[^a-z0-9']/g,"").replace(/^'+|'+$/g,"");
+  }
+  function tokenize(text){
+    return text.replace(/[’‘]/g,"'").split(/\s+/).filter(Boolean).map(t => ({
+      display: t,
+      norm: normWord(t),
+      punctAfter: /[,.!?;:")\]]$/.test(t)
+    }));
+  }
+
+  const VOWEL_START_EXCEPT = /^(use|used|useful|usual|usually|uni|unit|uniform|unique|one|once|eu|europe)/;
+  const NO_CONS_END = new Set(["the","he","she","we","me","be","see","free","tree","three","agree","coffee","toe","shoe"]);
+  function endsWithConsonantSound(w){
+    if(!w) return false;
+    if(/gh$/.test(w)) return false; // high, through など
+    if(/[bcdfgjklmnpqrstvxz]$/.test(w)) return true;
+    if(/e$/.test(w) && w.length>2 && /[bcdfgklmnpstvz]e$/.test(w) && !NO_CONS_END.has(w)) return true; // like, make, have など
+    return false;
+  }
+  function startsWithVowelSound(w){
+    if(!w) return false;
+    if(VOWEL_START_EXCEPT.test(w)) return false;
+    if(/^(hour|honest|honor)/.test(w)) return true;
+    return /^[aeiou]/.test(w);
+  }
+  function findLinks(tk){
+    const out = [];
+    for(let i=0;i<tk.length-1;i++){
+      const a = tk[i], b = tk[i+1];
+      if(a.punctAfter || !a.norm || !b.norm) continue;
+      if(endsWithConsonantSound(a.norm) && startsWithVowelSound(b.norm)){
+        out.push({i, type:"子音＋母音"});
+      }else if(/[td]$/.test(a.norm) && /^(you|your)$/.test(b.norm)){
+        out.push({i, type:"t/d＋you（音が変わる）"});
+      }
+    }
+    return out;
+  }
+
+  function renderScript(){
+    const v = $("scriptView");
+    v.innerHTML = "";
+    const linkSet = new Set(links.map(l=>l.i));
+    scriptSpans = [];
+    tokens.forEach((t,i)=>{
+      const s = document.createElement("span");
+      s.className = "w"; s.textContent = t.display;
+      s.onclick = () => speak(t.norm || t.display);
+      v.appendChild(s); scriptSpans.push(s);
+      if(linkSet.has(i)){
+        const l = document.createElement("span"); l.className="link"; l.textContent="‿"; v.appendChild(l);
+      }else v.appendChild(document.createTextNode(" "));
+    });
+    v.classList.remove("hidden");
+    $("linkNote").classList.toggle("hidden", links.length===0);
+  }
+
+  $("setScript").onclick = () => {
+    const text = $("script").value.trim();
+    if(!text){ alert("原稿を貼りつけてください。"); return; }
+    tokens = tokenize(text);
+    links = findLinks(tokens);
+    renderScript();
+    $("playModel").disabled = false;
+    $("startRec").disabled = false;
+    $("status").textContent = "準備OK！ 「録音スタート」を押して、スピーチをしましょう。単語をタップすると、その単語の発音を聞けます。";
+  };
+
+  // ---------- お手本（ブラウザの読み上げ） ----------
+  function pickVoice(){
+    const vs = speechSynthesis.getVoices().filter(v=>/^en-US/i.test(v.lang));
+    return vs.find(v=>/Google|Samantha|Aria|Jenny/i.test(v.name)) || vs[0] || null;
+  }
+  let scriptSpans = [];
+  let playId = 0, gapTimer = null, keepUtter = null;
+  function makeUtter(text){
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = "en-US"; u.rate = parseFloat($("rate").value);
+    const v = pickVoice(); if(v) u.voice = v;
+    return u;
+  }
+  function clearNow(){ scriptSpans.forEach(s=>s.classList.remove("now")); }
+  function stopModel(){
+    playId++; clearTimeout(gapTimer); clearNow();
+    if("speechSynthesis" in window) speechSynthesis.cancel();
+  }
+  function speak(text){
+    if(!("speechSynthesis" in window)) return;
+    stopModel();
+    keepUtter = makeUtter(text);
+    speechSynthesis.speak(keepUtter);
+  }
+  // 原稿を文ごとに分ける（. ! ? で終わる単語のあとで区切る）
+  function sentences(){
+    const out = []; let cur = [];
+    tokens.forEach((t,i)=>{
+      cur.push(i);
+      if(/[.!?]["'”’)\]]*$/.test(t.display) && !/^(mr|mrs|ms|dr|st)\.$/i.test(t.display)){ out.push(cur); cur = []; }
+    });
+    if(cur.length) out.push(cur);
+    return out;
+  }
+  function playModel(){
+    if(!("speechSynthesis" in window)){ alert("このブラウザでは読み上げが使えません。"); return; }
+    stopModel();
+    const my = playId;
+    const list = sentences();
+    const gap = parseInt($("gap").value, 10);
+    let k = 0;
+    const next = () => {
+      if(my !== playId) return;
+      clearNow();
+      if(k >= list.length) return;
+      const idx = list[k++];
+      idx.forEach(i=>scriptSpans[i] && scriptSpans[i].classList.add("now"));
+      keepUtter = makeUtter(idx.map(i=>tokens[i].display).join(" "));
+      keepUtter.onend = () => { if(my !== playId) return; clearNow(); gapTimer = setTimeout(next, gap); };
+      keepUtter.onerror = () => { if(my !== playId) return; gapTimer = setTimeout(next, gap); };
+      speechSynthesis.speak(keepUtter);
+    };
+    next();
+  }
+  if("speechSynthesis" in window) speechSynthesis.onvoiceschanged = ()=>{};
+  $("playModel").onclick = playModel;
+  $("stopModel").onclick = stopModel;
+
+  // ---------- 録音と評価 ----------
+  let recognizer = null, segments = [], mediaRec = null, mediaStream = null, chunks = [], timerId = null, t0 = 0, finished = false;
+
+  function setTimer(on){
+    if(on){ t0 = Date.now(); timerId = setInterval(()=>{ const s=Math.floor((Date.now()-t0)/1000); $("timer").textContent = Math.floor(s/60)+":"+String(s%60).padStart(2,"0"); }, 250); }
+    else clearInterval(timerId);
+  }
+
+  $("startRec").onclick = async () => {
+    const key = AZ_KEY, region = AZ_REGION;
+    if(!key || !region){ alert("パスワードを入れてから使ってください。"); $("lock").style.display = ""; return; }
+    stopModel();
+    if(typeof SpeechSDK === "undefined"){ alert("音声評価の部品が読み込めませんでした。インターネット接続を確認して、ページを再読みこみしてください。"); return; }
+
+    segments = []; chunks = []; finished = false;
+    $("resultCard").classList.add("hidden");
+    $("live").textContent = "";
+
+    // 聞き直し用の録音
+    try{
+      mediaStream = await navigator.mediaDevices.getUserMedia({audio:true});
+      mediaRec = new MediaRecorder(mediaStream);
+      mediaRec.ondataavailable = e => { if(e.data.size) chunks.push(e.data); };
+      mediaRec.onstop = () => {
+        const blob = new Blob(chunks, {type: mediaRec.mimeType || "audio/webm"});
+        const a = $("playback"); a.src = URL.createObjectURL(blob); a.classList.remove("hidden");
+        mediaStream.getTracks().forEach(t=>t.stop());
+      };
+      mediaRec.start();
+    }catch(e){
+      alert("マイクが使えません。ブラウザのマイクの許可を確認してください。"); return;
+    }
+
+    // Azure 発音評価
+    const refText = tokens.map(t=>t.display).join(" ");
+    const sc = SpeechSDK.SpeechConfig.fromSubscription(key, region);
+    sc.speechRecognitionLanguage = "en-US";
+    const ac = SpeechSDK.AudioConfig.fromDefaultMicrophoneInput();
+    const pa = new SpeechSDK.PronunciationAssessmentConfig(
+      refText,
+      SpeechSDK.PronunciationAssessmentGradingSystem.HundredMark,
+      SpeechSDK.PronunciationAssessmentGranularity.Phoneme,
+      false
+    );
+    pa.enableProsodyAssessment = true;
+    try{ pa.phonemeAlphabet = "IPA"; }catch(e){}
+    recognizer = new SpeechSDK.SpeechRecognizer(sc, ac);
+    pa.applyTo(recognizer);
+
+    recognizer.recognizing = (s,e) => { $("live").textContent = "🎤 " + e.result.text; };
+    recognizer.recognized = (s,e) => {
+      if(e.result.reason === SpeechSDK.ResultReason.RecognizedSpeech){
+        try{
+          const j = JSON.parse(e.result.properties.getProperty(SpeechSDK.PropertyId.SpeechServiceResponse_JsonResult));
+          segments.push(j);
+        }catch(err){}
+      }
+    };
+    recognizer.canceled = (s,e) => {
+      if(e.reason === SpeechSDK.CancellationReason.Error){
+        let msg = "エラーが起きました：" + e.errorDetails;
+        if(/401|403|auth/i.test(e.errorDetails)) msg = "Azureにつながりません。キーとリージョンが正しいか確認してください。（" + e.errorDetails + "）";
+        if(/429|quota|throttl/i.test(e.errorDetails)) msg = "いま混み合っています（同時に使っている人が多い、または無料枠の上限）。少し待ってからもう一度ためしてください。";
+        $("status").textContent = msg;
+        cleanup();
+      }
+    };
+
+    recognizer.startContinuousRecognitionAsync(() => {
+      $("status").textContent = "🔴 録音中…スピーチをどうぞ。終わったら「終わって判定する」を押してください。";
+      $("startRec").disabled = true; $("stopRec").disabled = false; $("setScript").disabled = true;
+      setTimer(true);
+    }, err => { $("status").textContent = "開始できませんでした：" + err; cleanup(); });
+  };
+
+  function cleanup(){
+    setTimer(false);
+    $("startRec").disabled = false; $("stopRec").disabled = true; $("setScript").disabled = false;
+    if(mediaRec && mediaRec.state !== "inactive") mediaRec.stop();
+    if(recognizer){ try{ recognizer.close(); }catch(e){} recognizer = null; }
+  }
+
+  $("stopRec").onclick = () => {
+    if(!recognizer) return;
+    $("stopRec").disabled = true;
+    $("status").textContent = "⏳ 判定中…";
+    const r = recognizer;
+    r.stopContinuousRecognitionAsync(() => {
+      setTimeout(() => { cleanup(); analyze(); }, 600);
+    }, err => { $("status").textContent = "止めるときにエラー：" + err; cleanup(); });
+  };
+
+  // ---------- 解析 ----------
+  function align(ref, rec){
+    const n = ref.length, m = rec.length;
+    const dp = Array.from({length:n+1}, ()=>new Uint16Array(m+1));
+    for(let i=n-1;i>=0;i--) for(let j=m-1;j>=0;j--)
+      dp[i][j] = ref[i] && ref[i]===rec[j] ? dp[i+1][j+1]+1 : Math.max(dp[i+1][j], dp[i][j+1]);
+    const map = new Array(n).fill(-1);
+    let i=0, j=0;
+    while(i<n && j<m){
+      if(ref[i] && ref[i]===rec[j]){ map[i]=j; i++; j++; }
+      else if(dp[i+1][j] >= dp[i][j+1]) i++; else j++;
+    }
+    return map;
+  }
+  const pa = w => (w && w.PronunciationAssessment) || {};
+  const prosodyOf = w => ((pa(w).Feedback||{}).Prosody) || {};
+  const hasErr = (obj, name) => obj && Array.isArray(obj.ErrorTypes) && obj.ErrorTypes.includes(name);
+  const cls = s => s>=80 ? "good" : s>=60 ? "mid" : "bad";
+  const round = x => Math.round(x);
+
+  function analyze(){
+    if(segments.length === 0){
+      $("status").textContent = "声が聞き取れませんでした。マイクに近づいて、もう一度ためしてください。";
+      return;
+    }
+    // 認識された単語を集める
+    const recWords = [];
+    let durSum=0, fluSum=0, proSum=0, proDur=0;
+    segments.forEach(seg=>{
+      const nb = (seg.NBest||[])[0]; if(!nb) return;
+      const d = seg.Duration || 0;
+      const p = nb.PronunciationAssessment || {};
+      if(typeof p.FluencyScore === "number"){ fluSum += p.FluencyScore*d; durSum += d; }
+      if(typeof p.ProsodyScore === "number"){ proSum += p.ProsodyScore*d; proDur += d; }
+      (nb.Words||[]).forEach(w=>{ if(pa(w).ErrorType !== "Insertion") recWords.push(w); });
+    });
+    const refNorm = tokens.map(t=>t.norm);
+    const recNorm = recWords.map(w=>normWord(w.Word||""));
+    const map = align(refNorm, recNorm);
+
+    const counted = tokens.filter(t=>t.norm).length;
+    const matchedIdx = map.map((j,i)=>j>=0? i : -1).filter(i=>i>=0);
+    const accList = matchedIdx.map(i=>pa(recWords[map[i]]).AccuracyScore||0);
+    const accuracy = accList.length ? accList.reduce((a,b)=>a+b,0)/accList.length : 0;
+    const fluency = durSum ? fluSum/durSum : 0;
+    const prosody = proDur ? proSum/proDur : null;
+    const completeness = counted ? Math.min(100, matchedIdx.length/counted*100) : 0;
+    const parts = [accuracy, fluency, completeness].concat(prosody===null?[]:[prosody]).sort((a,b)=>a-b);
+    const total = parts.length===4 ? parts[0]*0.4+parts[1]*0.2+parts[2]*0.2+parts[3]*0.2
+                                   : parts[0]*0.6+parts[1]*0.2+parts[2]*0.2;
+
+    // 話す速さ
+    let wpm = null;
+    if(recWords.length>1){
+      const first = recWords[0], last = recWords[recWords.length-1];
+      const sec = ((last.Offset+last.Duration) - first.Offset)/TICK;
+      if(sec>0) wpm = recWords.length/(sec/60);
+    }
+
+    // スコア表示
+    const sc = [
+      ["総合", total], ["発音の正確さ", accuracy], ["なめらかさ", fluency],
+      ["抑揚・強勢・リズム", prosody], ["読めた割合", completeness]
+    ];
+    $("scores").innerHTML = sc.map(([l,v])=> v===null
+      ? `<div class="score"><div class="v">–</div><div class="l">${l}</div></div>`
+      : `<div class="score"><div class="v" style="color:var(--${v>=80?'good':v>=60?'mid':'bad'})">${round(v)}</div><div class="l">${l}</div></div>`
+    ).join("") + (wpm? `<div class="score"><div class="v" style="font-size:1.4rem">${round(wpm)}</div><div class="l">話す速さ（語/分）</div></div>`:"");
+
+    // 単語表示
+    const linkStatus = {};
+    const linkRows = [];
+    links.forEach(l=>{
+      const j1 = map[l.i], j2 = map[l.i+1];
+      let ok = null, gap = null;
+      if(j1>=0 && j2>=0){
+        const a = recWords[j1], b = recWords[j2];
+        gap = (b.Offset - (a.Offset + a.Duration))/TICK;
+        const brk = prosodyOf(b).Break;
+        ok = gap < 0.12 && !hasErr(brk, "UnexpectedBreak");
+      }
+      linkStatus[l.i] = ok;
+      linkRows.push({l, ok, gap});
+    });
+
+    const v = $("resultView"); v.innerHTML = "";
+    tokens.forEach((t,i)=>{
+      const s = document.createElement("span");
+      s.textContent = t.display;
+      const j = map[i];
+      if(!t.norm){ s.className="w"; }
+      else if(j<0){ s.className = "w omit"; }
+      else{
+        const w = recWords[j];
+        const acc = pa(w).AccuracyScore||0;
+        s.className = "w " + cls(acc);
+        if(hasErr(prosodyOf(w).Break, "UnexpectedBreak")) s.classList.add("brk");
+      }
+      s.onclick = () => showDetail(t, j>=0 ? recWords[j] : null);
+      v.appendChild(s);
+      if(i in linkStatus){
+        const l = document.createElement("span");
+        l.className = "link " + (linkStatus[i]===true?"ok":linkStatus[i]===false?"ng":"");
+        l.textContent = "‿"; v.appendChild(l);
+      }else v.appendChild(document.createTextNode(" "));
+    });
+    $("detail").style.display = "none";
+
+    // リンキング結果
+    if(linkRows.length===0){
+      $("linkResult").innerHTML = '<p class="muted">この原稿には、チェックするつながりの箇所が見つかりませんでした。</p>';
+    }else{
+      const okN = linkRows.filter(r=>r.ok===true).length;
+      const judged = linkRows.filter(r=>r.ok!==null).length;
+      $("linkResult").innerHTML =
+        `<p>つなげて読めたところ：<b>${okN}</b> / ${judged} か所</p>` +
+        '<table class="lk">' + linkRows.map(r=>{
+          const a = tokens[r.l.i].display, b = tokens[r.l.i+1].display;
+          const mark = r.ok===true ? "⭕ つながっている" : r.ok===false ? "❌ 切れている" : "– 判定できず";
+          return `<tr><td><b>${a}‿${b}</b></td><td class="muted">${r.l.type}</td><td>${mark}${r.gap!==null&&r.ok===false?` <span class="muted">（${r.gap.toFixed(2)}秒あいた）</span>`:""}</td></tr>`;
+        }).join("") + "</table>";
+    }
+
+    // アドバイス
+    const adv = buildAdvice({accuracy, fluency, prosody, completeness, wpm, map, recWords, linkRows});
+    $("advice").innerHTML = adv.map(a=>`<li><b>${a.icon} ${a.title}</b>${a.text}</li>`).join("");
+
+    $("resultCard").classList.remove("hidden");
+    $("status").textContent = "✅ 判定できました！ 下の結果を見てみましょう。録音を聞き直すこともできます。";
+    $("resultCard").scrollIntoView({behavior:"smooth"});
+  }
+
+  // ---------- 音ごとのコツ ----------
+  const TIPS = {
+    "θ":"th（息の音）：舌先を上の歯に軽く当てて、息だけを出す。「ス」にならないように。",
+    "ð":"th（声の音）：舌先を歯に当てたまま声を出す。「ズ」や「ダ」にならないように。",
+    "ɹ":"r：舌先をどこにもつけず、少し奥に引いて、唇を丸める。",
+    "r":"r：舌先をどこにもつけず、少し奥に引いて、唇を丸める。",
+    "l":"l：舌先を上の前歯のうしろの歯ぐきに、しっかりつける。",
+    "v":"v：上の歯を下くちびるに軽く当てて声を出す。「ブ」にならないように。",
+    "f":"f：上の歯を下くちびるに当てて、息を出す。",
+    "æ":"æ：「ア」と「エ」の間の音。口を横に大きく開く（apple, cat）。",
+    "ʌ":"ʌ：口をあまり開けずに、短く「ア」（cup, love）。",
+    "ɑ":"ɑ：口を縦に大きく開けて「アー」（hot, father）。",
+    "ə":"ə：力を抜いて、あいまいに軽く「ァ」。強く読みすぎない。",
+    "ɝ":"ɝ：舌を丸めて、こもった「アー」（bird, work）。",
+    "ɚ":"ɚ：舌を丸めて、こもった「ア」（teacher, after）。",
+    "ɪ":"ɪ：「イ」と「エ」の間くらいの短い音（it, big）。",
+    "i":"i：口を横に引いて「イー」（eat, see）。",
+    "ʊ":"ʊ：唇を軽く丸めて、短く「ウ」（book, good）。",
+    "u":"u：唇をしっかり丸めて「ウー」（food, school）。",
+    "ŋ":"ŋ：「ング」の「グ」を言わずに、鼻に抜く（sing, playing）。",
+    "ʃ":"ʃ：唇を丸めて「シュ」（she, fish）。",
+    "s":"s：「シ」にならないように。sit は「スィット」の感じ。",
+    "z":"z：声を出しながら「ズ」。舌は歯ぐきにつけない。",
+    "w":"w：唇をしっかり丸めてから始める（walk, woman）。"
+  };
+
+  function weakPhonemes(recWords, map){
+    const stat = {};
+    map.forEach(j=>{
+      if(j<0) return;
+      const w = recWords[j];
+      (w.Phonemes||[]).forEach(p=>{
+        const ph = (p.Phoneme||"").replace(/[ˈˌː]/g,"");
+        const s = pa(p).AccuracyScore;
+        if(!ph || typeof s!=="number") return;
+        (stat[ph] = stat[ph] || {sum:0,n:0,low:0,words:new Set()});
+        stat[ph].sum += s; stat[ph].n++;
+        if(s<60){ stat[ph].low++; stat[ph].words.add(w.Word); }
+      });
+    });
+    return Object.entries(stat)
+      .filter(([ph,v])=>v.low>=1 && TIPS[ph])
+      .map(([ph,v])=>({ph, avg:v.sum/v.n, low:v.low, words:[...v.words].slice(0,4)}))
+      .sort((a,b)=>b.low-a.low || a.avg-b.avg).slice(0,3);
+  }
+
+  function buildAdvice(r){
+    const out = [];
+    // 良いところ
+    if(r.accuracy>=85) out.push({icon:"🌟", title:"発音がとてもよいです！", text:"多くの単語がはっきり伝わっています。この調子で、つながりや抑揚にもチャレンジしよう。"});
+
+    // 読めていない
+    if(r.completeness < 90){
+      const om = tokens.filter((t,i)=>t.norm && r.map[i]<0).slice(0,5).map(t=>t.display);
+      out.push({icon:"📄", title:"読めていない（聞き取れなかった）単語があります", text:`${om.join(", ")} など。原稿を見ながら、1語ずつはっきり言ってみよう。`});
+    }
+
+    // 苦手な単語
+    const low = r.map.map(j=>j>=0? r.recWords[j] : null).filter(w=>w && (pa(w).AccuracyScore||0)<60);
+    if(low.length){
+      const names = [...new Set(low.map(w=>w.Word))].slice(0,6);
+      out.push({icon:"🎯", title:"練習したい単語", text:`${names.join(", ")}。上の結果で赤い単語をタップすると、お手本を聞けます。`});
+    }
+
+    // 苦手な音
+    weakPhonemes(r.recWords, r.map).forEach(p=>{
+      out.push({icon:"👄", title:`「${p.ph}」の音`, text:`${TIPS[p.ph]}<br><span class="muted">例：${p.words.join(", ")}</span>`});
+    });
+
+    // 抑揚・強勢
+    const monoN = r.map.filter(j=>j>=0 && hasErr(prosodyOf(r.recWords[j]).Intonation, "Monotone")).length;
+    const matchedN = r.map.filter(j=>j>=0).length || 1;
+    if(r.prosody!==null && r.prosody<70 || monoN/matchedN > 0.3){
+      out.push({icon:"🎵", title:"抑揚（声の上がり下がり）と強弱をつけよう", text:"大事な単語（名詞・動詞・形容詞・数など）は<b>強く・長く・高く</b>、the / a / to / and などは<b>弱く・短く</b>言うと、英語らしくなります。文の終わりは、ふつう声を下げます。"});
+    }
+
+    // 不自然な間・必要な間
+    const unexp = r.map.filter(j=>j>=0 && hasErr(prosodyOf(r.recWords[j]).Break, "UnexpectedBreak")).map(j=>r.recWords[j].Word);
+    if(unexp.length){
+      out.push({icon:"⏸️", title:"文の途中で止まっているところがあります", text:`${[...new Set(unexp)].slice(0,5).join(", ")} の前で止まっています（左に赤い線）。意味のかたまりごとに、続けて言えるように練習しよう。`});
+    }
+    const missing = r.map.filter(j=>j>=0 && hasErr(prosodyOf(r.recWords[j]).Break, "MissingBreak")).length;
+    if(missing>=2){
+      out.push({icon:"🫁", title:"区切りで少し間をとろう", text:"コンマ（,）やピリオド（.）のところで、ほんの少し間をとると、聞き手にわかりやすくなります。"});
+    }
+
+    // リンキング
+    const ng = r.linkRows.filter(x=>x.ok===false);
+    if(ng.length){
+      out.push({icon:"🔗", title:"単語をつなげて読もう", text:`${ng.slice(0,4).map(x=>tokens[x.l.i].display.replace(/[^\w']/g,"")+"‿"+tokens[x.l.i+1].display.replace(/[^\w']/g,"")).join(", ")}。前の単語の最後の音を、次の単語の最初の母音にくっつけるように言ってみよう（例：an apple →「アナップル」）。`});
+    }
+
+    // 速さ・なめらかさ
+    if(r.wpm!==null && r.wpm<80) out.push({icon:"🐢", title:"もう少しテンポよく", text:`いまは1分間に約${Math.round(r.wpm)}語です。慣れてきたら、お手本の「ふつう」の速さを目標にしよう。`});
+    if(r.wpm!==null && r.wpm>170) out.push({icon:"🐇", title:"少し速すぎるかも", text:`1分間に約${Math.round(r.wpm)}語です。聞き手が聞き取れるよう、少しゆっくり話してみよう。`});
+    if(r.fluency<70) out.push({icon:"🌊", title:"なめらかさ", text:"言いよどみや言い直しが多いようです。まずは原稿を何度か音読して、口になじませよう。"});
+
+    if(out.length===0) out.push({icon:"👍", title:"よくできました！", text:"大きな課題は見つかりませんでした。次は原稿を見ないで言えるようにしてみよう。"});
+    return out;
+  }
+
+  // ---------- 単語の詳細 ----------
+  function showDetail(t, w){
+    const d = $("detail");
+    if(!t.norm){ d.style.display="none"; return; }
+    let html = `<b style="font-size:1.1rem">${t.norm}</b> <button class="secondary" id="dSpeak">🔊 お手本</button><br>`;
+    if(!w){
+      html += "この単語は聞き取れませんでした（読みとばし、または発音がちがって別の単語に聞こえた可能性があります）。";
+    }else{
+      const p = pa(w);
+      html += `発音の点数：<b>${round(p.AccuracyScore||0)}</b>`;
+      const phs = (w.Phonemes||[]);
+      if(phs.length){
+        html += "<div style='margin-top:6px'>音ごとの点数：";
+        html += phs.map(ph=>{ const s = pa(ph).AccuracyScore||0; return `<span class="ph ${cls(s)}">${ph.Phoneme} ${round(s)}</span>`; }).join("");
+        html += "</div>";
+        const tips = [...new Set(phs.filter(ph=>(pa(ph).AccuracyScore||0)<60).map(ph=>(ph.Phoneme||"").replace(/[ˈˌː]/g,"")))].filter(k=>TIPS[k]).map(k=>"・"+TIPS[k]);
+        if(tips.length) html += "<div style='margin-top:6px'>"+tips.join("<br>")+"</div>";
+      }
+      const pr = prosodyOf(w);
+      if(hasErr(pr.Break,"UnexpectedBreak")) html += "<div style='margin-top:6px'>⏸️ この単語の前で止まっています。</div>";
+      if(hasErr(pr.Break,"MissingBreak")) html += "<div style='margin-top:6px'>🫁 この単語の前で、少し間をとるとよいです。</div>";
+      if(hasErr(pr.Intonation,"Monotone")) html += "<div style='margin-top:6px'>🎵 声の高さが平らです。もう少し抑揚をつけよう。</div>";
+    }
+    d.innerHTML = html; d.style.display = "block";
+    const b = document.getElementById("dSpeak"); if(b) b.onclick = () => speak(t.norm);
+  }
+})();
+</script>
+</body>
+</html>
