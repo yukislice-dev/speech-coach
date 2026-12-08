@@ -53,6 +53,22 @@
   table.lk{border-collapse:collapse;width:100%;font-size:.9rem}
   table.lk td{border-bottom:1px solid var(--line);padding:5px 6px}
   .hidden{display:none}
+  .printhead{display:none}
+  @media print{
+    @page{size:A4;margin:12mm}
+    *{-webkit-print-color-adjust:exact !important;print-color-adjust:exact !important}
+    body{background:#fff}
+    header, #lock, .noprint, .card:not(#resultCard), #detail{display:none !important}
+    main{max-width:none;padding:0}
+    #resultCard{display:block !important;border:none;padding:0;margin:0}
+    #resultCard > h2{display:none}
+    .printhead{display:block;border-bottom:2px solid var(--accent);padding-bottom:6px;margin-bottom:10px}
+    .printhead h1{font-size:1.25rem;margin:0;color:var(--accent)}
+    .printhead div{font-size:.9rem;color:var(--ink)}
+    .script-view{line-height:2;background:#fff}
+    .score,.psent,.advice li,table.lk tr,.legend{break-inside:avoid;page-break-inside:avoid}
+    h3{break-after:avoid;page-break-after:avoid}
+  }
   .pview{margin-top:6px}
   .psent{background:#fafbfe;border:1px dashed var(--line);border-radius:8px;padding:8px 10px;margin-bottom:8px}
   .pwords{display:flex;flex-wrap:wrap;align-items:flex-end;gap:6px 4px}
@@ -135,9 +151,14 @@
   <!-- ③ 結果 -->
   <div class="card hidden" id="resultCard">
     <h2><span class="step">3</span>結果</h2>
+    <div class="row noprint" style="margin-bottom:10px">
+      <input type="text" id="stuName" placeholder="名前・出席番号（PDFに入ります）" style="flex:1;min-width:200px">
+      <button id="pdfBtn" disabled>📄 PDFで保存</button>
+    </div>
+    <div id="printHead" class="printhead"></div>
     <div class="scores" id="scores"></div>
 
-    <h3 style="font-size:1rem;margin:16px 0 4px">単語ごとのチェック <span class="muted">（単語をタップすると、くわしく見られます）</span></h3>
+    <h3 style="font-size:1rem;margin:16px 0 4px">単語ごとのチェック <span class="muted noprint">（単語をタップすると、くわしく見られます）</span></h3>
     <div class="legend">
       <span><i style="background:#dff5e8"></i>よい</span>
       <span><i style="background:#fff2c7"></i>もう少し</span>
@@ -176,7 +197,7 @@
 
   // =====================================================================
   // ▼▼▼ 鍵作成ツール（make-key.html）で作った1行を、この下の行と入れ替える ▼▼▼
-   const ENCRYPTED = {"s":"tf7EfFrXaxEsSkXX7wJW8A==","i":"cIUyTxhDcVkfUT0Y","c":"7bsIJ05X4N+NAh78Vbxbj5PoWw0H8CeuXOMahT+oZz2cHPAmuHRKZMSCcQ0obS51LKvYrmjFg0IeumyICARU00SywlEua0LPCaVZB4FPVqGNzXgLnpCu+fr4/hFF1DGoyK1pG4VsxvJYGC2+T+lzdcX9GGm8ihAOquinFA==","n":310000};
+  const ENCRYPTED = null;
   // ▲▲▲ ここまで ▲▲▲
   // =====================================================================
 
@@ -360,7 +381,7 @@
   // ▼ 回数と時間の上限（数字を変えれば調整できます）
   const MAX_SEC = 120;     // 1回の録音の最大秒数（2分で自動で止めて判定）
   const DAILY_LIMIT = 4;   // 1台あたり、録音できる回数（合計）
-  const LIMIT_ID = "speech2"; // 回数リセット用の名前。次にリセットしたいときは "speech3" などに変えると、全員の回数が 0 に戻る
+  const LIMIT_ID = "speech3"; // 回数リセット用の名前。次にリセットしたいときは "speech4" などに変えると、全員の回数が 0 に戻る
   // ▲
 
   let recognizer = null, segments = [], mediaRec = null, mediaStream = null, chunks = [], timerId = null, t0 = 0, finished = false;
@@ -619,7 +640,9 @@
     $("resultCard").scrollIntoView({behavior:"smooth"});
 
     // 抑揚・強勢マップ（録音データを分析して、あとから表示）
-    renderProsody(map, recWords).then(is => {
+    $("pdfBtn").disabled = true; $("pdfBtn").textContent = "⏳ 分析中…";
+    const pdfReady = () => { $("pdfBtn").disabled = false; $("pdfBtn").textContent = "📄 PDFで保存"; };
+    renderProsody(map, recWords).finally(pdfReady).then(is => {
       const more = prosodyAdvice(is);
       if(more.length) $("advice").insertAdjacentHTML("beforeend", more.map(a=>`<li><b>${a.icon} ${a.title}</b>${a.text}</li>`).join(""));
     }).catch(()=>{ $("prosodyView").innerHTML = '<p class="muted">抑揚・強勢の分析中にエラーが起きました。</p>'; });
@@ -659,6 +682,25 @@
 
   // 録音の準備（startRec から使う）
   let audioReady = null, audioResolve = null, tMR = 0, tAZ = 0;
+
+  // ---------- PDFで保存（印刷画面から「PDFに保存」） ----------
+  try{ $("stuName").value = localStorage.getItem("sc_name") || ""; }catch(e){}
+  $("pdfBtn").onclick = () => {
+    const name = $("stuName").value.trim();
+    try{ localStorage.setItem("sc_name", name); }catch(e){}
+    const d = new Date();
+    const ds = d.getFullYear()+"/"+(d.getMonth()+1)+"/"+d.getDate()+" "+d.getHours()+":"+String(d.getMinutes()).padStart(2,"0");
+    const esc = v => v.replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+    $("printHead").innerHTML = `<h1>Speech Coach 結果レポート</h1>
+      <div>名前：<b>${name ? esc(name) : "　　　　　　　　"}</b>　　日時：${ds}　　録音時間：${$("timer").textContent.split(" /")[0]}</div>`;
+    const oldTitle = document.title;
+    const fileDate = d.getFullYear()+String(d.getMonth()+1).padStart(2,"0")+String(d.getDate()).padStart(2,"0");
+    document.title = "SpeechCoach_" + (name ? name.replace(/[\\/:*?"<>|\s]+/g,"_") + "_" : "") + fileDate;
+    const restore = () => { document.title = oldTitle; window.removeEventListener("afterprint", restore); };
+    window.addEventListener("afterprint", restore);
+    $("status").textContent = "印刷の画面で「送信先」を「PDFに保存」にして、「保存」を押してください。";
+    setTimeout(() => window.print(), 50);
+  };
 
   // 声の大きさ（dB）と高さ（Hz）を10msごとに測る
   async function analyzeFrames(x, sr){
