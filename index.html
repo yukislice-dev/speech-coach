@@ -34,6 +34,7 @@
   .link.ok{color:var(--good)} .link.ng{color:var(--bad)}
   .good{background:#dff5e8} .mid{background:#fff2c7} .bad{background:#fde0e0}
   .omit{color:var(--gray);text-decoration:line-through}
+  .pending{color:var(--gray);border-bottom:1px dashed var(--gray);border-radius:0}
   .brk{border-left:3px solid var(--bad);padding-left:3px}
   .scores{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
   .score{background:#fafbfe;border:1px solid var(--line);border-radius:10px;padding:10px;text-align:center}
@@ -43,7 +44,7 @@
   .legend i{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:middle;margin-right:3px}
   .advice{list-style:none;padding:0;margin:0}
   .advice li{padding:10px 12px;border-left:4px solid var(--accent);background:#f7f9ff;margin-bottom:8px;border-radius:0 8px 8px 0}
-  .advice li b{display:block;margin-bottom:2px}
+  .advice li > b:first-child{display:block;margin-bottom:2px}
   .detail{margin-top:10px;padding:12px;border-radius:8px;background:#fffbea;border:1px solid #f3e3a5;display:none}
   .ph{display:inline-block;padding:2px 7px;margin:2px;border-radius:5px;font-family:"Lucida Sans Unicode","Arial Unicode MS",sans-serif}
   .status{font-size:.9rem;margin-top:6px}
@@ -197,7 +198,7 @@
 
   // =====================================================================
   // ▼▼▼ 鍵作成ツール（make-key.html）で作った1行を、この下の行と入れ替える ▼▼▼
-  const ENCRYPTED = {"s":"tf7EfFrXaxEsSkXX7wJW8A==","i":"cIUyTxhDcVkfUT0Y","c":"7bsIJ05X4N+NAh78Vbxbj5PoWw0H8CeuXOMahT+oZz2cHPAmuHRKZMSCcQ0obS51LKvYrmjFg0IeumyICARU00SywlEua0LPCaVZB4FPVqGNzXgLnpCu+fr4/hFF1DGoyK1pG4VsxvJYGC2+T+lzdcX9GGm8ihAOquinFA==","n":310000};
+  const ENCRYPTED = null;
   // ▲▲▲ ここまで ▲▲▲
   // =====================================================================
 
@@ -381,11 +382,14 @@
   // ▼ 回数と時間の上限（数字を変えれば調整できます）
   const MAX_SEC = 120;     // 1回の録音の最大秒数（2分で自動で止めて判定）
   const DAILY_LIMIT = 4;   // 1台あたり、録音できる回数（合計）
-  const LIMIT_ID = "speech4"; // 回数リセット用の名前。次にリセットしたいときは "speech4" などに変えると、全員の回数が 0 に戻る
+  const LIMIT_ID = "speech3"; // 回数リセット用の名前。次にリセットしたいときは "speech4" などに変えると、全員の回数が 0 に戻る
   // ▲
 
   let recognizer = null, segments = [], mediaRec = null, mediaStream = null, chunks = [], timerId = null, t0 = 0, finished = false;
   let stopping = false, counted = false;
+  const STOP_WAIT_SEC = 30;   // 止めたあと、Azureの判定を待つ最大秒数（すぎたら途中までの結果を表示）
+  let stopFinish = null;      // 判定待ちを終わらせる関数
+  let pendingFrom = Infinity; // この番号より後ろの「聞き取れなかった単語」は「判定が間に合わなかった」扱い
 
   // 使った回数（この端末のブラウザに記録。LIMIT_ID を変えるとリセット）
   function getUsed(){ try{ const o = JSON.parse(localStorage.getItem("sc_use")||"{}"); return o.id===LIMIT_ID? (o.n||0) : 0; }catch(e){ return 0; } }
@@ -403,11 +407,9 @@
       $("timer").textContent = "0:00 / " + fmt(MAX_SEC);
       timerId = setInterval(()=>{
         const s = Math.floor((Date.now()-t0)/1000);
-        $("timer").textContent = fmt(Math.min(s, MAX_SEC)) + " / " + fmt(MAX_SEC);
-        if(MAX_SEC - s <= 15){
-          $("timer").classList.add("warn");
-          if(s < MAX_SEC) $("status").textContent = "🔴 録音中…あと " + (MAX_SEC - s) + " 秒で自動的に止まります。";
-        }
+        const left = MAX_SEC - s;
+        $("timer").textContent = fmt(Math.min(s, MAX_SEC)) + " / " + fmt(MAX_SEC) + (left <= 15 && left > 0 ? "（あと" + left + "秒）" : "");
+        if(left <= 15) $("timer").classList.add("warn");
         if(s >= MAX_SEC) stopAndJudge(true);
       }, 250);
     }
@@ -458,7 +460,11 @@
     recognizer = new SpeechSDK.SpeechRecognizer(sc, ac);
     pa.applyTo(recognizer);
 
-    recognizer.recognizing = (s,e) => { $("live").textContent = "🎤 " + e.result.text; };
+    let liveT = 0;
+    recognizer.recognizing = (s,e) => {
+      const now = performance.now(); if(now - liveT < 300) return; liveT = now;
+      const t = e.result.text || ""; $("live").textContent = "🎤 " + (t.length > 120 ? "…" + t.slice(-120) : t);
+    };
     recognizer.recognized = (s,e) => {
       if(e.result.reason === SpeechSDK.ResultReason.RecognizedSpeech){
         try{
@@ -469,6 +475,11 @@
     };
     recognizer.canceled = (s,e) => {
       if(e.reason === SpeechSDK.CancellationReason.Error){
+        console.warn("Azure canceled:", e.errorDetails);
+        if(stopFinish){ stopFinish(true); return; }            // 判定待ちの途中でのエラー
+        if(segments.length > 0 && !stopping){                   // 録音の途中でのエラー → そこまでの結果を出す
+          stopping = true; setTimer(false); cleanup(); safeAnalyze(true); return;
+        }
         let msg = "エラーが起きました：" + e.errorDetails;
         if(/401|403|auth/i.test(e.errorDetails)) msg = "Azureにつながりません。キーとリージョンが正しいか確認してください。（" + e.errorDetails + "）";
         if(/429|quota|throttl/i.test(e.errorDetails)) msg = "いま混み合っています（同時に使っている人が多い、または無料枠の上限）。少し待ってからもう一度ためしてください。";
@@ -500,11 +511,38 @@
     stopping = true;
     setTimer(false);
     $("stopRec").disabled = true;
-    $("status").textContent = auto ? "⏰ " + Math.round(MAX_SEC/60) + "分たったので、自動で止めました。⏳ 判定中…" : "⏳ 判定中…";
-    const r = recognizer;
-    r.stopContinuousRecognitionAsync(() => {
-      setTimeout(() => { cleanup(); analyze(); }, 600);
-    }, err => { $("status").textContent = "止めるときにエラー：" + err; cleanup(); });
+    // 聞き直し用の録音は、すぐに止める
+    if(mediaRec && mediaRec.state !== "inactive"){ try{ mediaRec.stop(); }catch(e){} }
+    const head = auto ? "⏰ " + Math.round(MAX_SEC/60) + "分たったので、自動で止めました。" : "";
+    const T = Date.now();
+    const showWait = () => {
+      const sec = Math.round((Date.now()-T)/1000);
+      $("status").textContent = head + "⏳ Azureが判定中…（" + sec + "秒）" + (sec >= 5 ? " 長いスピーチほど時間がかかります。" : "");
+    };
+    showWait();
+    const prog = setInterval(showWait, 500);
+    let done = false;
+    const finish = (partial) => {
+      if(done) return; done = true;
+      clearInterval(prog); clearTimeout(wd); stopFinish = null;
+      cleanup();
+      safeAnalyze(partial);
+    };
+    stopFinish = finish;
+    const wd = setTimeout(() => { console.warn("Azure stop timeout"); finish(true); }, STOP_WAIT_SEC*1000);
+    try{
+      recognizer.stopContinuousRecognitionAsync(
+        () => setTimeout(() => finish(false), 600),
+        err => { console.warn("stop error:", err); finish(true); }
+      );
+    }catch(e){ console.warn(e); finish(true); }
+  }
+  function safeAnalyze(partial){
+    try{ analyze(partial); }
+    catch(e){
+      console.error(e);
+      $("status").textContent = "⚠️ 結果の表示中にエラーが起きました。もう一度ためしてください。";
+    }
   }
   $("stopRec").onclick = () => stopAndJudge(false);
 
@@ -528,9 +566,11 @@
   const cls = s => s>=80 ? "good" : s>=60 ? "mid" : "bad";
   const round = x => Math.round(x);
 
-  function analyze(){
+  function analyze(partial){
     if(segments.length === 0){
-      $("status").textContent = "声が聞き取れませんでした。マイクに近づいて、もう一度ためしてください。";
+      $("status").textContent = partial
+        ? "⚠️ Azureの判定が時間内に終わりませんでした。少し短めのスピーチにするか、時間をおいてもう一度ためしてください。"
+        : "声が聞き取れませんでした。マイクに近づいて、もう一度ためしてください。";
       return;
     }
     // 認識された単語を集める
@@ -548,7 +588,12 @@
     const recNorm = recWords.map(w=>normWord(w.Word||""));
     const map = align(refNorm, recNorm);
 
-    const counted = tokens.filter(t=>t.norm).length;
+    // 判定が途中で打ち切られたときは、最後に判定できた単語より後ろを「判定が間に合わなかった」にする
+    pendingFrom = Infinity;
+    if(partial){ let last = -1; map.forEach((j,i)=>{ if(j>=0) last = i; }); pendingFrom = last; }
+    const isPending = i => i > pendingFrom && map[i] < 0;
+
+    const counted = tokens.filter((t,i)=>t.norm && !isPending(i)).length;
     const matchedIdx = map.map((j,i)=>j>=0? i : -1).filter(i=>i>=0);
     const accList = matchedIdx.map(i=>pa(recWords[map[i]]).AccuracyScore||0);
     const accuracy = accList.length ? accList.reduce((a,b)=>a+b,0)/accList.length : 0;
@@ -599,7 +644,7 @@
       s.textContent = t.display;
       const j = map[i];
       if(!t.norm){ s.className="w"; }
-      else if(j<0){ s.className = "w omit"; }
+      else if(j<0){ s.className = isPending(i) ? "w pending" : "w omit"; }
       else{
         const w = recWords[j];
         const acc = pa(w).AccuracyScore||0;
@@ -636,7 +681,9 @@
     $("advice").innerHTML = adv.map(a=>`<li><b>${a.icon} ${a.title}</b>${a.text}</li>`).join("");
 
     $("resultCard").classList.remove("hidden");
-    $("status").textContent = "✅ 判定できました！ 下の結果を見てみましょう。録音を聞き直すこともできます。";
+    $("status").textContent = partial && pendingFrom < tokens.length-1
+      ? "⚠️ Azureの判定が時間内に終わらなかったので、途中までの結果を表示しています（グレーの点線の単語は未判定）。"
+      : "✅ 判定できました！ 下の結果を見てみましょう。録音を聞き直すこともできます。";
     $("resultCard").scrollIntoView({behavior:"smooth"});
 
     // 抑揚・強勢マップ（録音データを分析して、あとから表示）
@@ -855,7 +902,9 @@
       let ae = "？";
       const lastI = [...idx].reverse().find(i=>info[i]);
       if(lastI !== undefined){
-        const endK = info[lastI].k1;
+        let endK = info[lastI].k1;
+        // 単語の終わりの無音を飛ばして、最後に声が出ていたところまで戻る
+        while(endK > info[lastI].k0 && (st(endK-1)===null || Math.abs(st(endK-1))>=14)) endK--;
         const tail = [], before = [];
         for(let k=Math.max(0,endK-25);k<endK;k++){ const s=st(k); if(s!==null && Math.abs(s)<14) tail.push(s); }
         for(let k=Math.max(0,endK-80);k<endK-25;k++){ const s=st(k); if(s!==null && Math.abs(s)<14) before.push(s); }
@@ -943,7 +992,7 @@
 
     // 読めていない
     if(r.completeness < 90){
-      const om = tokens.filter((t,i)=>t.norm && r.map[i]<0).slice(0,5).map(t=>t.display);
+      const om = tokens.filter((t,i)=>t.norm && r.map[i]<0 && !(i > pendingFrom)).slice(0,5).map(t=>t.display);
       out.push({icon:"📄", title:"読めていない（聞き取れなかった）単語があります", text:`${om.join(", ")} など。原稿を見ながら、1語ずつはっきり言ってみよう。`});
     }
 
@@ -996,7 +1045,9 @@
     const d = $("detail");
     if(!t.norm){ d.style.display="none"; return; }
     let html = `<b style="font-size:1.1rem">${t.norm}</b> <button class="secondary" id="dSpeak">🔊 お手本</button><br>`;
-    if(!w){
+    if(!w && tokens.indexOf(t) > pendingFrom){
+      html += "この単語は、Azureの判定が時間内に終わらなかったため、未判定です。";
+    }else if(!w){
       html += "この単語は聞き取れませんでした（読みとばし、または発音がちがって別の単語に聞こえた可能性があります）。";
     }else{
       const p = pa(w);
