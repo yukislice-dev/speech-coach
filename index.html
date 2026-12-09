@@ -198,7 +198,7 @@
 
   // =====================================================================
   // ▼▼▼ 鍵作成ツール（make-key.html）で作った1行を、この下の行と入れ替える ▼▼▼
-  const ENCRYPTED = {"s":"tf7EfFrXaxEsSkXX7wJW8A==","i":"cIUyTxhDcVkfUT0Y","c":"7bsIJ05X4N+NAh78Vbxbj5PoWw0H8CeuXOMahT+oZz2cHPAmuHRKZMSCcQ0obS51LKvYrmjFg0IeumyICARU00SywlEua0LPCaVZB4FPVqGNzXgLnpCu+fr4/hFF1DGoyK1pG4VsxvJYGC2+T+lzdcX9GGm8ihAOquinFA==","n":310000};
+  const ENCRYPTED = null;
   // ▲▲▲ ここまで ▲▲▲
   // =====================================================================
 
@@ -382,13 +382,12 @@
   // ▼ 回数と時間の上限（数字を変えれば調整できます）
   const MAX_SEC = 120;     // 1回の録音の最大秒数（2分で自動で止めて判定）
   const DAILY_LIMIT = 4;   // 1台あたり、録音できる回数（合計）
-  const LIMIT_ID = "speech5"; // 回数リセット用の名前。次にリセットしたいときは "speech4" などに変えると、全員の回数が 0 に戻る
+  const LIMIT_ID = "speech3"; // 回数リセット用の名前。次にリセットしたいときは "speech4" などに変えると、全員の回数が 0 に戻る
   // ▲
 
   let recognizer = null, segments = [], mediaRec = null, mediaStream = null, chunks = [], timerId = null, t0 = 0, finished = false;
   let stopping = false, counted = false;
   const STOP_WAIT_SEC = 30;   // 止めたあと、Azureの判定を待つ最大秒数（すぎたら途中までの結果を表示）
-  let stopFinish = null;      // 判定待ちを終わらせる関数
   let pendingFrom = Infinity; // この番号より後ろの「聞き取れなかった単語」は「判定が間に合わなかった」扱い
 
   // 使った回数（この端末のブラウザに記録。LIMIT_ID を変えるとリセット）
@@ -402,6 +401,7 @@
   function setTimer(on){
     clearInterval(timerId);
     $("timer").classList.remove("warn");
+    $("timer").textContent = $("timer").textContent.replace(/（あと\d+秒）/, "");
     if(on){
       t0 = Date.now();
       $("timer").textContent = "0:00 / " + fmt(MAX_SEC);
@@ -410,109 +410,173 @@
         const left = MAX_SEC - s;
         $("timer").textContent = fmt(Math.min(s, MAX_SEC)) + " / " + fmt(MAX_SEC) + (left <= 15 && left > 0 ? "（あと" + left + "秒）" : "");
         if(left <= 15) $("timer").classList.add("warn");
-        if(s >= MAX_SEC) stopAndJudge(true);
+        if(s >= MAX_SEC){ if(sess && !sess.stopping) stopAndJudge(true); else setTimer(false); }
       }, 250);
     }
   }
 
+  // =====================================================================
+  // ---------- 録音の開始・停止（1回の録音＝1つの「セッション」として管理） ----------
+  // =====================================================================
+  let sess = null;          // いま動いている録音
+  const START_WAIT_SEC = 15; // Azureへの接続を待つ最大秒数
+
   $("startRec").onclick = async () => {
+    if(sess) return;                                   // 2回押し防止：録音中は何もしない
     const key = AZ_KEY, region = AZ_REGION;
     if(!key || !region){ alert("パスワードを入れてから使ってください。"); $("lock").style.display = ""; return; }
     stopModel();
     if(remaining() <= 0){ alert("録音できる回数（" + DAILY_LIMIT + "回）を使い切りました。お手本を聞いて練習しよう！"); return; }
     if(typeof SpeechSDK === "undefined"){ alert("音声評価の部品が読み込めませんでした。インターネット接続を確認して、ページを再読みこみしてください。"); return; }
 
-    segments = []; chunks = []; finished = false; stopping = false; counted = false;
+    const my = sess = { recognizer:null, mediaRec:null, stream:null, started:false, stopping:false };
+    $("startRec").disabled = true; $("setScript").disabled = true;
+    segments = []; chunks = []; finished = false; counted = false;
     $("resultCard").classList.add("hidden");
     $("live").textContent = "";
 
-    // 聞き直し用の録音
+    // 聞き直し・抑揚分析用の録音
     try{
-      mediaStream = await navigator.mediaDevices.getUserMedia({audio:true});
-      mediaRec = new MediaRecorder(mediaStream);
-      audioReady = new Promise(r => audioResolve = r);
-      mediaRec.onstart = () => { tMR = performance.now(); };
-      mediaRec.ondataavailable = e => { if(e.data.size) chunks.push(e.data); };
-      mediaRec.onstop = () => {
-        const blob = new Blob(chunks, {type: mediaRec.mimeType || "audio/webm"});
-        if(audioResolve) audioResolve(blob);
-        const a = $("playback"); a.src = URL.createObjectURL(blob); a.classList.remove("hidden");
-        mediaStream.getTracks().forEach(t=>t.stop());
-      };
-      mediaRec.start();
+      my.stream = await navigator.mediaDevices.getUserMedia({audio:true});
     }catch(e){
-      alert("マイクが使えません。ブラウザのマイクの許可を確認してください。"); return;
+      alert("マイクが使えません。ブラウザのマイクの許可を確認してください。");
+      endSession(my); return;
     }
+    if(sess !== my || my.stopping){ my.stream.getTracks().forEach(t=>t.stop()); return; }
+    mediaStream = my.stream;
+    mediaRec = my.mediaRec = new MediaRecorder(my.stream);
+    audioReady = new Promise(r => audioResolve = r);
+    my.mediaRec.onstart = () => { tMR = performance.now(); };
+    my.mediaRec.ondataavailable = e => { if(e.data.size) chunks.push(e.data); };
+    my.mediaRec.onstop = () => {
+      const blob = new Blob(chunks, {type: my.mediaRec.mimeType || "audio/webm"});
+      if(audioResolve) audioResolve(blob);
+      const a = $("playback"); a.src = URL.createObjectURL(blob); a.classList.remove("hidden");
+      my.stream.getTracks().forEach(t=>t.stop());
+    };
+    my.mediaRec.start();
+
+    // ここから「止める」ボタンはいつでも押せる
+    $("stopRec").disabled = false;
+    setTimer(true);
+    $("status").textContent = "🔌 Azureに接続中…（このまま話し始めて大丈夫です）";
 
     // Azure 発音評価
-    const refText = tokens.map(t=>t.display).join(" ");
-    const sc = SpeechSDK.SpeechConfig.fromSubscription(key, region);
-    sc.speechRecognitionLanguage = "en-US";
-    const ac = SpeechSDK.AudioConfig.fromDefaultMicrophoneInput();
-    const pa = new SpeechSDK.PronunciationAssessmentConfig(
-      refText,
-      SpeechSDK.PronunciationAssessmentGradingSystem.HundredMark,
-      SpeechSDK.PronunciationAssessmentGranularity.Phoneme,
-      false
-    );
-    pa.enableProsodyAssessment = true;
-    try{ pa.phonemeAlphabet = "IPA"; }catch(e){}
-    recognizer = new SpeechSDK.SpeechRecognizer(sc, ac);
-    pa.applyTo(recognizer);
+    try{
+      const refText = tokens.map(t=>t.display).join(" ");
+      const sc = SpeechSDK.SpeechConfig.fromSubscription(key, region);
+      sc.speechRecognitionLanguage = "en-US";
+      const ac = SpeechSDK.AudioConfig.fromDefaultMicrophoneInput();
+      const pa = new SpeechSDK.PronunciationAssessmentConfig(
+        refText,
+        SpeechSDK.PronunciationAssessmentGradingSystem.HundredMark,
+        SpeechSDK.PronunciationAssessmentGranularity.Phoneme,
+        false
+      );
+      pa.enableProsodyAssessment = true;
+      try{ pa.phonemeAlphabet = "IPA"; }catch(e){}
+      recognizer = my.recognizer = new SpeechSDK.SpeechRecognizer(sc, ac);
+      pa.applyTo(my.recognizer);
+    }catch(e){
+      console.error(e);
+      $("status").textContent = "⚠️ Azureの準備でエラーが起きました。ページを読みこみ直してください。";
+      abortSession(my); return;
+    }
 
     let liveT = 0;
-    recognizer.recognizing = (s,e) => {
+    my.recognizer.recognizing = (s,e) => {
+      if(sess !== my) return;
       const now = performance.now(); if(now - liveT < 300) return; liveT = now;
       const t = e.result.text || ""; $("live").textContent = "🎤 " + (t.length > 120 ? "…" + t.slice(-120) : t);
     };
-    recognizer.recognized = (s,e) => {
+    my.recognizer.recognized = (s,e) => {
+      if(sess !== my && !my.stopping) return;
       if(e.result.reason === SpeechSDK.ResultReason.RecognizedSpeech){
-        try{
-          const j = JSON.parse(e.result.properties.getProperty(SpeechSDK.PropertyId.SpeechServiceResponse_JsonResult));
-          segments.push(j);
-        }catch(err){}
+        try{ segments.push(JSON.parse(e.result.properties.getProperty(SpeechSDK.PropertyId.SpeechServiceResponse_JsonResult))); }catch(err){}
       }
     };
-    recognizer.canceled = (s,e) => {
-      if(e.reason === SpeechSDK.CancellationReason.Error){
-        console.warn("Azure canceled:", e.errorDetails);
-        if(stopFinish){ stopFinish(true); return; }            // 判定待ちの途中でのエラー
-        if(segments.length > 0 && !stopping){                   // 録音の途中でのエラー → そこまでの結果を出す
-          stopping = true; setTimer(false); cleanup(); safeAnalyze(true); return;
-        }
-        let msg = "エラーが起きました：" + e.errorDetails;
-        if(/401|403|auth/i.test(e.errorDetails)) msg = "Azureにつながりません。キーとリージョンが正しいか確認してください。（" + e.errorDetails + "）";
-        if(/429|quota|throttl/i.test(e.errorDetails)) msg = "いま混み合っています（同時に使っている人が多い、または無料枠の上限）。少し待ってからもう一度ためしてください。";
-        $("status").textContent = msg;
-        // つながらなかった・混み合っていた場合は、回数を戻す
-        if(counted && segments.length === 0){ setUsed(getUsed()-1); counted = false; updateRemain(); }
-        cleanup();
+    my.recognizer.canceled = (s,e) => {
+      if(e.reason !== SpeechSDK.CancellationReason.Error) return;
+      console.warn("Azure canceled:", e.errorDetails);
+      if(my.finish){ my.finish(true); return; }                 // 判定待ちの途中でのエラー
+      if(sess !== my || my.stopping) return;
+      if(segments.length > 0){                                  // 録音の途中でのエラー → そこまでの結果を出す
+        my.stopping = true; setTimer(false); stopMedia(my); closeRec(my); endSession(my); safeAnalyze(true); return;
       }
+      let msg = "エラーが起きました：" + e.errorDetails;
+      if(/401|403|auth/i.test(e.errorDetails)) msg = "Azureにつながりません。キーとリージョンが正しいか確認してください。（" + e.errorDetails + "）";
+      if(/429|quota|throttl/i.test(e.errorDetails)) msg = "いま混み合っています（同時に使っている人が多い、または無料枠の上限）。少し待ってからもう一度ためしてください。";
+      $("status").textContent = msg;
+      abortSession(my);
     };
+
+    // 接続が返ってこないときの見張り
+    const startWd = setTimeout(() => {
+      if(sess === my && !my.started && !my.stopping){
+        $("status").textContent = "⚠️ Azureにつながりませんでした。インターネット接続を確認して、もう一度ためしてください。";
+        abortSession(my);
+      }
+    }, START_WAIT_SEC*1000);
 
     tAZ = performance.now();
-    recognizer.startContinuousRecognitionAsync(() => {
+    my.recognizer.startContinuousRecognitionAsync(() => {
+      clearTimeout(startWd);
+      if(sess !== my || my.stopping){ return; }
+      my.started = true;
       setUsed(getUsed()+1); counted = true; updateRemain();
       $("status").textContent = "🔴 録音中…スピーチをどうぞ。終わったら「終わって判定する」を押してください。（最長" + Math.round(MAX_SEC/60) + "分で自動的に止まります）";
-      $("startRec").disabled = true; $("stopRec").disabled = false; $("setScript").disabled = true;
-      setTimer(true);
-    }, err => { $("status").textContent = "開始できませんでした：" + err; cleanup(); });
+    }, err => {
+      clearTimeout(startWd);
+      if(sess !== my) return;
+      $("status").textContent = "開始できませんでした：" + err;
+      abortSession(my);
+    });
   };
 
-  function cleanup(){
-    setTimer(false);
-    $("startRec").disabled = tokens.length === 0 || remaining() <= 0; $("stopRec").disabled = true; $("setScript").disabled = false;
-    if(mediaRec && mediaRec.state !== "inactive") mediaRec.stop();
-    if(recognizer){ try{ recognizer.close(); }catch(e){} recognizer = null; }
+  // 聞き直し用の録音とマイクを止める
+  function stopMedia(my){
+    try{
+      if(my.mediaRec && my.mediaRec.state !== "inactive") my.mediaRec.stop();
+      else if(my.stream) my.stream.getTracks().forEach(t=>t.stop());
+    }catch(e){ console.warn(e); }
   }
+  // Azureとの接続を閉じる
+  function closeRec(my){
+    if(my.recognizer){ try{ my.recognizer.close(); }catch(e){} }
+    if(recognizer === my.recognizer) recognizer = null;
+    my.recognizer = null;
+  }
+  // 画面を「録音していない」状態にもどす
+  function endSession(my){
+    if(sess === my) sess = null;
+    setTimer(false);
+    $("startRec").disabled = tokens.length === 0 || remaining() <= 0;
+    $("stopRec").disabled = true;
+    $("setScript").disabled = false;
+  }
+  // 判定せずに中止する（つながらない・エラーのとき）
+  function abortSession(my){
+    my.stopping = true;
+    setTimer(false); stopMedia(my); closeRec(my);
+    if(counted && segments.length === 0){ setUsed(getUsed()-1); counted = false; updateRemain(); }  // 回数を戻す
+    endSession(my);
+  }
+  // 古い呼び出し用
+  function cleanup(){ if(sess) abortSession(sess); }
 
   function stopAndJudge(auto){
-    if(!recognizer || stopping) return;
-    stopping = true;
+    const my = sess;
+    if(!my){ setTimer(false); $("stopRec").disabled = true; return; }
+    if(my.stopping) return;
+    my.stopping = true;
     setTimer(false);
     $("stopRec").disabled = true;
-    // 聞き直し用の録音は、すぐに止める
-    if(mediaRec && mediaRec.state !== "inactive"){ try{ mediaRec.stop(); }catch(e){} }
+    stopMedia(my);                                     // 録音はすぐに止める
+    if(!my.started || !my.recognizer){                 // まだAzureにつながっていなかった
+      closeRec(my); endSession(my);
+      $("status").textContent = "■ 録音を止めました（Azureにつながる前だったので、判定はできませんでした）。もう一度ためしてください。";
+      return;
+    }
     const head = auto ? "⏰ " + Math.round(MAX_SEC/60) + "分たったので、自動で止めました。" : "";
     const T = Date.now();
     const showWait = () => {
@@ -521,17 +585,17 @@
     };
     showWait();
     const prog = setInterval(showWait, 500);
-    let done = false;
+    let done = false, wd = null;
     const finish = (partial) => {
       if(done) return; done = true;
-      clearInterval(prog); clearTimeout(wd); stopFinish = null;
-      cleanup();
+      clearInterval(prog); clearTimeout(wd); my.finish = null;
+      closeRec(my); endSession(my);
       safeAnalyze(partial);
     };
-    stopFinish = finish;
-    const wd = setTimeout(() => { console.warn("Azure stop timeout"); finish(true); }, STOP_WAIT_SEC*1000);
+    my.finish = finish;
+    wd = setTimeout(() => { console.warn("Azure stop timeout"); finish(true); }, STOP_WAIT_SEC*1000);
     try{
-      recognizer.stopContinuousRecognitionAsync(
+      my.recognizer.stopContinuousRecognitionAsync(
         () => setTimeout(() => finish(false), 600),
         err => { console.warn("stop error:", err); finish(true); }
       );
